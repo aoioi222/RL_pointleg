@@ -8,13 +8,14 @@ from mjlab.managers.event_manager import RecomputeLevel, requires_model_fields
 
 from .commands import UniformThresholdVelocityCommand, UniformThresholdVelocityCommandCfg
 from .terrain_utils import terrain_type_mask
+from .tire_array import reset_crossing, update_tires
 from ..robot_cfg import FOOT_SITE_NAMES
 from ..terrains.mixed_obstacles import (
     FENCE_APPROACH_DISTANCE, FENCE_NAMES, FENCE_X, RING_CENTER_Y, RING_COLUMNS,
     RING_FIRST_X, RING_HEIGHT, RING_LANE_HALF_WIDTH, RING_NAMES,
     RING_APPROACH_DISTANCE, RING_OUTER_RADIUS, RING_ROWS, RING_SPACING,
     RING_TERRAIN, START_X, OBSTACLE_SPEED_RANGE,
-    parking_centers, ring_centers, ring_inertia,
+    PAD_HEIGHT, PAD_STIFFNESS, RING_SECTORS, parking_centers, ring_centers, ring_inertia,
 )
 
 
@@ -35,11 +36,39 @@ def obstacle_state(env):
     return env._mixed_obstacles
 
 
+def allocate_fence_worlds(env, env_ids):
+    """Round group totals before splitting by surface, especially for small batches."""
+    terrain = env.scene.terrain
+    types = terrain.cfg.terrain_generator.sub_terrains
+    counts = [0] * len(types)
+    groups = [[i for i, name in enumerate(types) if (name in FENCE_NAMES) == fenced]
+              for fenced in (False, True)]
+    weights = [cfg.proportion for cfg in types.values()]
+    plain = round(env.num_envs * sum(weights[i] for i in groups[0]) / sum(weights))
+    for (a, b), total in zip(groups, (plain, env.num_envs - plain)):
+        counts[a] = round(total * weights[a] / (weights[a] + weights[b]))
+        counts[b] = total - counts[a]
+    terrain.terrain_types[:] = torch.repeat_interleave(
+        torch.tensor(counts, device=env.device), output_size=env.num_envs,
+    )
+    terrain.env_origins[:] = terrain.get_terrain_origins(terrain.terrain_levels, terrain.terrain_types)
+
+
+def reset_fences(env, env_ids, forward_only=False):
+    _reset_course(env, env_ids, forward_only, (-.3, .3), False, False)
+
+
 @requires_model_fields(
     "body_gravcomp", "geom_size", "geom_rbound", "geom_aabb",
-    "body_inertia", "body_iquat", "body_ipos", recompute=RecomputeLevel.set_const_0,
+    "body_inertia", "body_iquat", "body_pos", "jnt_stiffness", "geom_friction",
+    recompute=RecomputeLevel.set_const,
 )
-def reset_mixed_obstacles(env, env_ids, forward_only=False, ring_start_x_range=(-0.3, 0.3)):
+def reset_mixed_obstacles(env, env_ids, forward_only=False, ring_start_x_range=(-0.3, 0.3),
+                          full_course=False, randomize=True):
+    _reset_course(env, env_ids, forward_only, ring_start_x_range, full_course, randomize)
+
+
+def _reset_course(env, env_ids, forward_only, ring_start_x_range, full_course, randomize):
     ids = torch.arange(env.num_envs, device=env.device) if env_ids is None else env_ids
     state = obstacle_state(env)
     fence = terrain_type_mask(env, FENCE_NAMES)
@@ -55,12 +84,6 @@ def reset_mixed_obstacles(env, env_ids, forward_only=False, ring_start_x_range=(
         state[key][ids] = 0
     state["last_step"][ids] = -1
     generator = env.scene.terrain.cfg.terrain_generator
-    level = env.scene.terrain.terrain_levels.float()
-    low, high = generator.difficulty_range
-    difficulty = low + (high - low) * level / max(generator.num_rows - 1, 1)
-    progress = (level / max(generator.num_rows - 1, 1)).clamp(0.0, 1.0)
-    row_count = (1 + (progress * (RING_ROWS - 1) + 1.0e-6).floor()).long()
-    state["ring_height"][ids] = torch.where(ring[ids], RING_HEIGHT * difficulty[ids], 0.0)
     robot = env.scene["robot"]
     origin = env.scene.env_origins
     selected = ids[special[ids]]
@@ -70,16 +93,29 @@ def reset_mixed_obstacles(env, env_ids, forward_only=False, ring_start_x_range=(
     pose[selected_fence, 0] += (
         FENCE_X - START_X - state["direction"][selected[selected_fence]] * FENCE_APPROACH_DISTANCE
     )
-    pose[ring[selected], 0] += (
-        RING_FIRST_X - RING_OUTER_RADIUS - START_X - RING_APPROACH_DISTANCE
-        + torch.empty(len(ring_ids), device=env.device).uniform_(*ring_start_x_range)
-    )
+    has_tires = RING_TERRAIN in generator.sub_terrains
+    if has_tires:
+        pose[ring[selected], 0] += (
+            RING_FIRST_X - RING_OUTER_RADIUS - START_X - RING_APPROACH_DISTANCE
+            + torch.empty(len(ring_ids), device=env.device).uniform_(*ring_start_x_range)
+        )
     pose[:, 3:7] = pose.new_tensor([1.0, 0.0, 0.0, 0.0])
     pose[:, 7:] = 0.0
     robot.write_root_state_to_sim(pose, env_ids=selected)
     state["start_x"][selected] = pose[:, 0]
     state["end_x"][fence_ids] = origin[fence_ids, 0] + FENCE_X - START_X
     state["entry_x"][fence_ids] = state["end_x"][fence_ids]
+    if not has_tires:
+        return
+    level = env.scene.terrain.terrain_levels.float()
+    progress = (level / max(generator.num_rows - 1, 1)).clamp(0., 1.)
+    if full_course:
+        progress = torch.ones_like(progress)
+    low, high = generator.difficulty_range
+    difficulty = low + (high - low) * progress
+    row_count = (1 + (progress * RING_ROWS).floor()).long().clamp_max(RING_ROWS)
+    reset_crossing(env, state, ids, row_count)
+    state["ring_height"][ids] = torch.where(ring[ids], RING_HEIGHT * difficulty[ids], 0.0)
     state["end_x"][ring_ids] = (
         origin[ring_ids, 0] + RING_FIRST_X - START_X
         + (row_count[ring_ids] - 1) * RING_SPACING + RING_OUTER_RADIUS
@@ -97,18 +133,28 @@ def reset_mixed_obstacles(env, env_ids, forward_only=False, ring_start_x_range=(
             origin[ids[active]] + centers[index]
             - centers.new_tensor([START_X, RING_CENTER_Y, 0.0])
         )
-        positions[active, 2] = origin[ids[active], 2] + height[active] / 2
+        positions[active, 2] = origin[ids[active], 2] + (height[active] - PAD_HEIGHT) / 2
         root = env.scene[name].data.default_root_state[ids].clone()
         root[:, :3] = positions
         root[:, 3:7] = root.new_tensor([1.0, 0.0, 0.0, 0.0])
         root[:, 7:] = 0.0
         env.scene[name].write_root_state_to_sim(root, env_ids=ids)
-        env.sim.model.body_gravcomp[ids, env.scene[name].indexing.root_body_id] = (~active).float()
         entity = env.scene[name]
-        geom_ids = entity.indexing.geom_ids.to(dtype=ids.dtype)
+        bodies = entity.indexing.body_ids.long()
+        model = env.sim.model
+        model.body_gravcomp[ids[:, None], bodies] = (~active).float()[:, None]
+        model.body_pos[ids[:, None], bodies[1:], 2] = height[:, None] / 2
+        stiffness = height.new_full(height.shape, PAD_STIFFNESS)
+        friction = height.new_full(height.shape, .8)
+        if randomize:
+            stiffness.uniform_(4000., 6000.)
+            friction.uniform_(.65, 1.)
+        model.jnt_stiffness[ids[:, None], entity.indexing.joint_ids.long()] = stiffness[:, None]
+        model.geom_friction[ids[:, None], entity.indexing.geom_ids.long(), 0] = friction[:, None]
+        geom_ids = entity.indexing.geom_ids[:RING_SECTORS].long()
         world_grid, geom_grid = torch.meshgrid(ids, geom_ids, indexing="ij")
         size = env.sim.model.geom_size[world_grid, geom_grid].clone()
-        size[:, :, 2] = height[:, None] / 2
+        size[:, :, 2] = (height[:, None] - PAD_HEIGHT) / 2
         env.sim.model.geom_size[world_grid, geom_grid] = size
         env.sim.model.geom_rbound[world_grid, geom_grid] = torch.linalg.vector_norm(size, dim=-1)
         env.sim.model.geom_aabb[world_grid, geom_grid, 0] = 0.0
@@ -117,7 +163,6 @@ def reset_mixed_obstacles(env, env_ids, forward_only=False, ring_start_x_range=(
         body_id = entity.indexing.root_body_id
         env.sim.model.body_inertia[ids, body_id] = torch.stack((xy, xy, torch.full_like(height, z)), dim=1)
         env.sim.model.body_iquat[ids, body_id] = height.new_tensor([1.0, 0.0, 0.0, 0.0])
-        env.sim.model.body_ipos[ids, body_id] = 0.0
         state["ring_initial"][ids, index] = positions
         state["ring_active"][ids, index] = active
 
@@ -167,6 +212,8 @@ def update_obstacle_state(env):
         state["foot_ids"] = [env.scene["robot"].find_sites(name)[0][0] for name in FOOT_SITE_NAMES]
     robot = env.scene["robot"].data
     feet = robot.site_pos_w[:, state["foot_ids"]]
+    if "rows" in state:
+        feet = torch.where(ring[:, None, None], robot.site_pos_w[:, state["center_ids"]], feet)
     direction = state["direction"]
     signed_travel = direction * (robot.root_link_pos_w[:, 0] - state["start_x"])
     advanced = signed_travel >= state["best_travel"] + .03
@@ -176,25 +223,11 @@ def update_obstacle_state(env):
     )
     root_progress = direction * (robot.root_link_pos_w[:, 0] - state["end_x"])
     foot_progress = direction[:, None] * (feet[:, :, 0] - state["end_x"][:, None])
-    push = torch.stack([
-        torch.linalg.vector_norm(env.scene[name].data.root_link_pos_w[:, :2] - state["ring_initial"][:, i, :2], dim=1)
-        for i, name in enumerate(RING_NAMES)
-    ], dim=1)
-    push = torch.where(state["ring_active"], push, 0.0)
-    peak = torch.maximum(state["peak_push"], push.max(dim=1).values)
-    state["peak_push"] = torch.where(fresh, peak, state["peak_push"])
-    cost = ((push - 0.01).clamp_min(0.0) / 0.04).square().clamp_max(4.0).sum(dim=1)
-    up = torch.stack([
-        1.0 - 2.0 * env.scene[name].data.root_link_quat_w[:, 1:3].square().sum(dim=1)
-        for name in RING_NAMES
-    ], dim=1)
-    tilt = torch.where(state["ring_active"], torch.acos(up.clamp(-1.0, 1.0)), 0.0)
-    state["peak_tilt"] = torch.where(fresh, torch.maximum(state["peak_tilt"], torch.rad2deg(tilt).max(dim=1).values), state["peak_tilt"])
-    cost += ((tilt - math.radians(5)).clamp_min(0) / math.radians(15)).square().clamp_max(4).sum(dim=1)
-    state["push_cost"] = torch.where(fresh, cost, state["push_cost"])
+    crossed = torch.ones_like(special)
+    if "rows" in state:
+        crossed = ~ring | update_tires(env, state, fresh)
     entry_progress = direction[:, None] * (feet[:, :, 0] - state["entry_x"][:, None])
-    entered = (entry_progress.max(dim=1).values > 0.0) & special
-    state["entered"] |= entered & fresh
+    state["entered"] |= (entry_progress.amax(dim=1) > 0.) & fence & fresh
     lateral = (robot.root_link_pos_w[:, 1] - env.scene.env_origins[:, 1]).abs()
     completion_half_width = torch.where(ring, RING_LANE_HALF_WIDTH - 0.10, 0.65)
     supported = (env.scene["feet_ground_contact"].data.found > 0).sum(dim=1) >= 2
@@ -204,10 +237,12 @@ def update_obstacle_state(env):
         & (foot_progress.min(dim=1).values > 0.10)
         & (robot.projected_gravity_b[:, 2] < -math.cos(math.radians(15.0)))
         & (lateral < completion_half_width) & supported & base_clear
-        & (~ring | ((state["peak_push"] <= 0.05) & (state["peak_tilt"] <= 15.0)))
+        & crossed
     )
     state["stable"] = torch.where(fresh, torch.where(stable, state["stable"] + env.step_dt, 0.0), state["stable"])
     state["complete"] |= fresh & (state["stable"] >= 0.5)
+    if "rows" in state:
+        state["full_success"] = state["complete"] & ring & (state["ring_height"] >= RING_HEIGHT - 1.e-6)
     state["last_step"][:] = tick
     return state
 
@@ -230,12 +265,8 @@ def obstacle_failed(env):
     lateral = (robot.root_link_pos_w[:, 1] - env.scene.env_origins[:, 1]).abs()
     failure_half_width = torch.where(ring, RING_LANE_HALF_WIDTH, 0.75)
     signed_travel = state["direction"] * (robot.root_link_pos_w[:, 0] - state["start_x"])
-    ring_valid = torch.stack([
-        torch.isfinite(env.scene[name].data.root_link_pos_w).all(dim=1)
-        & torch.isfinite(env.scene[name].data.root_link_lin_vel_w).all(dim=1)
-        for name in RING_NAMES
-    ], dim=1).all(dim=1)
-    return special & ((lateral > failure_half_width) | (signed_travel < -0.35) | ~ring_valid)
+    invalid = state["invalid_tire"] if "rows" in state else torch.zeros_like(special)
+    return special & ((lateral > failure_half_width) | (signed_travel < -0.35) | invalid)
 
 
 def obstacle_completion_reward(env):

@@ -1,12 +1,75 @@
 # 环境与训练操作
 
-## 2026-11-20 Colab 启动入口
+## 2026-12-14 梅花桩放行修复
 
-新增 `notebooks/colab_pointleg.ipynb`，用于在 Google Colab 中克隆仓库、安装项目锁定依赖、显示 GPU 信息、确认 `pointleg list` 任务注册，并按配置启动训练。Notebook 使用 `uv sync --locked --extra cu128` 安装依赖；项目内 `mjlab/` 作为本地 editable source，因此必须完整克隆仓库后再执行安装。
+原 train_4 不会自动采用新的 46 项奖励。建议新启动普通混合课程，从 2026-12-12_00-46-28_train_2/model_5998.pt 续训，保留旧训练记录。重点对照起步有效确认、等待兜底、右前进展、2→4 结算和分桩通过率。未代为启停训练。
 
-训练单元默认 `START_TRAINING = False`，不会因打开或顺序执行 Notebook 而启动物理仿真或 PPO 训练。将其手动改为 `True` 后，默认训练 `PointLeg-Flat-v0`，使用 64 个环境、1000 次更新、`colab_flat` 运行名；日志通过 `--log-root` 写入 Google Drive 的 `MyDrive/pointleg_logs`。任务、并行环境数、更新次数和运行名均在训练配置单元中修改。
+## 2026-12-13 训练跟随已解锁上限
 
-仓库未包含 `.pt`、`.onnx`、`pretrained/` 与历史日志；若要续训或回放，用户需自行将对应检查点放入 Google Drive，并在 Notebook 的训练命令中补充恢复参数。Colab 的 CUDA、Python、网络与可用磁盘由其运行时决定，尚未在 Colab 实际安装依赖、启动物理步进或训练验证。
+在 `rc_mjlab` 目录执行 `uv run --locked --no-sync pointleg train PointLeg-SteppingStones-v0 --hardness_final True`。全部 11 个启用任务都支持，省略或显式传 `False` 保持原训练。新训练、续训、调试都可用。混合地形的分配不变，各类地形分别解锁。详见[课程规则](03_tasks_and_terrains.md)。旧参数 `--competition-six`、`--competition-six-curriculum` 已停用，旧记录中的命令需换用统一参数。新训练从初始档开始，梅花桩不会直接跳至六桩。
+
+已有进程需重新启动并在续训命令中加 `--hardness_final True`。完整续训先读取课程进度再定位首回合。普通崎岖训练保存共享上限，切换到按类训练后各自重新累计窗口。普通匍匐保存各类型当前环境的最高档。按类训练会保存各自上限和窗口。缺少地形进度的旧崎岖、轮胎、匍匐和梅花桩检查点会提示并从任务初始等级开始。高程和跳跃继续检查原课程及任务兼容性。仅载入策略不会恢复课程。
+
+## 2026-12-13 梅花桩起步姿态正则与分桩统计
+
+训练代码见 src/pointleg/rsl_rl/runners/stepping_stones_runner.py 和 src/pointleg/mdp/stepping_stones.py。须新进程生效，可完整恢复原自由步态检查点。Loss/startup_posture 记录未加权起步姿态正则。Curriculum/stepping_stone_levels/ 下的 episodes_2、wins_2、episodes_4、wins_4、episodes_6、wins_6 按升降级前已结束的回合统计，每次启动清零。TensorBoard 记录迭代内的统计均值，区间通过率可用胜场增量除以回合增量估算。分母为零时没有样本。success_rate 仍取最高已开放难度最近 256 个回合，可能沿用检查点中的历史窗口。
+
+
+## 2026-12-13 最高难度回放
+
+在 `rc_mjlab` 目录执行 `uv run --locked --no-sync pointleg play PointLeg-SteppingStones-v0 --hardness_final True --num-envs 1 --viewer native --checkpoint-file '模型完整路径'`。全部 11 个已启用任务共用该参数。省略或指定 `False` 保持原回放。原有六桩诊断环境变量仍生效。
+
+最高难度下，Jump 仅带墙且双轴满档，Elevation 仅 12 cm 楼梯和 20° 坡道，Stairs 和 Slope 保留各自上下两个方向。方向按环境编号分配，同时看全时 Elevation 用四环境，Stairs 和 Slope 用双环境。Rough 为满幅起伏和凸块，RoughMixed 只用满幅带栏，Crawl 只用 24 cm 净空低杆。TireArray 保持全高四排，Flat 和 HighStep 仍为平地。SteppingStones 使用比赛六桩。重置不会降档，其他起步和运动随机项沿用原配置。
+
+刷新命令工作台后可勾选「只回放最高难度」。续训页的快捷回放选项只影响四条快捷回放命令，与训练难度独立。已运行的回放需重新启动。
+
+## 2026-12-13 PointLeg 命令工作台
+
+双击 [训练命令生成器](../tools/训练命令生成器.html) 即可离线使用。此次界面替代 11 月的单页七卡片布局。通过侧栏或 Ctrl + K 换页，路径和任务跨页共享。Ctrl + Enter 复制当前 PowerShell 命令。在项目根目录执行，或勾选「包含 cd」。目录默认由 HTML 所在位置推导，可在顶部文件夹入口更改。收藏和最近 20 条复制记录会包含本机路径，存储于浏览器，可在页面删除。
+
+默认从头训练 Flat，512 环境、1000 轮、运行名 train_1。未指定环境数时 TireArray 采用 32，快速调试采用 16 环境和 2 轮。粘贴检查点会从新训练切换到续训。支持 Windows 绝对路径、UNC 与项目相对路径。Rough 和 RoughMixed 共享实验目录，需选择任务。续训按日志根目录和两个转义后的完整正则定位模型。训练页可勾选「只训练各地形当前已解锁的最高等级」。MuJoCo 与 Viser 分别显式指定 native 和 viser。
+
+迁移默认目标为 SteppingStones，输出目录名 node_pretrained。确认迁移成功后，可把预计生成的 model_0.pt 路径带到续训页。评估区分高程、跳跃与通用参数。通用 evaluate 依赖 feet_slip，当前 SteppingStones 和 Crawl 缺少该项，因此提示改用回放。页面不检查磁盘文件或权重兼容性，也不启动任何训练进程。检查命令为 `node --test tools/tests/command_generator.test.cjs`。
+
+## 2026-12-13 轮胎阵独立训练
+
+RoughMixed 保留原日志目录，重启进程后采用 25% 普通和 75% 带栏。TireArray 日志为 `logs/rsl_rl/pointleg_tire_array`。接口保留 45/325/12。旧混合权重用 `pointleg transfer PointLeg-TireArray-v0` 迁移，独立优化器、步数和课程从零开始。默认 32 环境，每 100 轮保存。命令和回放、固定评估见[专项操作](../docs/TIRE_ARRAY_TRAINING.md)。
+
+## 2026-12-13 梅花桩续训
+
+新进程的梅花桩配置采用 SteppingStonesPPO，起步零指令且行进阶段的 Actor 均值绝对值超过 3 时附加正则，系数 0.01，Loss/startup_saturation 记录未加权值。原 105/381/12 网络和优化器可恢复。已用项目 .venv 离线加载 2026-12-12_00-46-28_train_2/model_5998.pt，未启动续训。
+
+## 2026-12-11 梅花桩 PPO 非有限值保护
+
+最新本地运行 `2026-12-11_12-25-32_train_1` 在第 39043 轮起出现异常动作变化罚，第39049轮该项日志约 −1.264e12。随后价值损失在39120轮达到1.719e31，39121轮成为NaN。动作分布使用已有log标准差并在采样前裁剪为正，报错 `normal expects all elements of std >= 0.0` 与NaN污染相符；首个异常观测项未记录，无法由旧日志确定。
+
+梅花桩 Actor/Critic 的每个观测项在缩放前裁剪到 ±100，保留原来更严格的范围；非有限观测通过观测管理器给出带项名的错误。梅花桩训练/Play的RSL wrapper在执行动作前裁剪到 ±10，Actor输出和PPO存储仍保留采样值，执行动作及动作变化奖励使用裁剪值。这样极大有限观测和异常动作不会通过动作历史与平方罚不断放大。新进程读取该配置，旧检查点网络列顺序和维度兼容。
+
+本轮建议从异常前的 `2026-12-11_12-25-32_train_1/model_39000.pt` 或原来源 `2026-12-10_15-21-17_train_8/model_38996.pt` 重新续训。已核对这些模型的网络参数有限；未启动正式训练。
+
+## 2026-12-10 固定六桩回放参数（历史用法，已由 12 月 13 日统一参数取代）
+
+`pointleg play PointLeg-SteppingStones-v0 --competition-six` 在解析回放选项后载入 Play 配置，复用比赛六桩预设并关闭重置时随机等级。地形只生成最终比赛六桩，桩面 20 cm、边缘间隙 10 cm，全部和部分环境重置均保持六桩。`--num-envs`、`--viewer`、`--checkpoint-file` 继续由标准 Play 参数解析。普通 Play 使用原入口，Play 不接受 `--competition-six-curriculum`。实现位于 `src/pointleg/run.py`，通过 `run_play` 的可选 `env_cfg` 参数传入预设，无需设置环境变量。
+
+## 2026-12-05 起步奖励续训
+
+实际训练运行目录为 logs/rsl_rl/pointleg_stepping_stones/2026-12-05_01-20-39_train_13。Windows 原 .venv 不可用，旧 Conda MuJoCo Warp 缺少 render_seg，锁定的 MuJoCo nightly cp311 wheel 下载返回 404。使用 Conda mjlab 的 CUDA Torch，工作区独立目录叠加官方 MuJoCo 3.12.0（PyPI SHA256 校验通过）、MuJoCo Warp 3.12.0 和 Warp 1.17.0，以 uv run --no-project --python D:/tool/miniconda/envs/mjlab/python.exe python -m pointleg.run train 启动。训练参数为 512 环境、TensorBoard、追加 10000 轮、从 train_12/model_17598.pt 完整续训、运行名 train_13。已观察到 17602 轮正常完成并输出起步指标，该轮采样环境为二桩、间隙 0.10 m。未进行策略验收；最初的干净站姿及合法首步均为零。
+
+## 2026-12-02 分阶段终点与 train_12
+
+按用户指定命令从 train_11/model_15599.pt 续训，512 环境、TensorBoard、2000 轮、run-name=train_12。PowerShell 严格匹配使用单反斜杠。输出目录为 logs/rsl_rl/pointleg_stepping_stones/2026-12-02_17-23-33_train_12，启动输出已出现迭代记录。
+
+## 2026-12-02 train_11 的髋展及外甩约束续训
+
+用户指定 `2026-12-01_23-57-20_train_11/model_15400.pt`，保存的 26 项奖励没有髋展镜像或足端桩列项。本次加入两项各最多 −4/s 的软惩罚，当前 28 项；105/381/12、机械模型与动作方向未改，可以新进程从该自由步态检查点续训。参数将随收集器保存 8°/12°髋展误差和 0.04/0.08 m 足端横偏尺度，原 0.50 s 起步和出口三足提前整理保持。已运行进程不会自动采用新项，本轮未启动训练、修改模型文件或执行物理回放。
+
+## 2026-11-28 出口收步更新后的续训兼容性
+
+出口改为可在全覆盖、安全机身位置和三足出口承重 80 ms 后提前停止前进；增加缺支撑 −4/s/腿和最多 +8 的连续站稳进度奖励。当前奖励 24→26 项，Actor/Critic/Action 仍 105/381/12，`train_10_2/model_14600.pt` 等自由步态检查点可以新进程续训，不需重新迁移或调整网络列。原课程与优化器恢复流程保持。保存配置会包含 `exit_approach_margin_m=0.05` 和两项新奖励，训练期间已运行的旧进程不会自动采用。此轮未启动训练或更新检查点；重启回放会应用新指令切换，但动作学习须续训验证。
+
+## 2026-11-27 train_10 检查点与低位移脚续训
+
+用户提供 `logs/rsl_rl/pointleg_stepping_stones/2026-11-27_19-01-25_train_10/model_13099.pt`（读取文件元数据长度 6981183 字节），其训练目录 `params/env.yaml` 没有低位移脚项，起步仍是 0.25 s、−60/s、每次 −10。当前源码已变为 24 项奖励，新增低位移脚 −4/s，并沿用上一轮 0.50 s、−120/s 加每次 −20 起步配置。105/381/12 及自由步态网络接口不变，可以新进程续训；改源码不更新运行中的训练进程，也不直接改变旧模型的动作。此轮只执行 CPU 检查，没有启动正式训练或更新检查点。
 
 2026-11-20 梅花桩完整续训从检查点恢复课程上限。旧 3、4、5、6 桩上限依次映射到 2、4、4、6 桩，旧成功率窗口重新累计。相同课程的检查点恢复原窗口。旧 `2026-11-20_15-31-36_train_1/model_999.pt` 上限为等级 0，按新课程续训从两桩开始。
 
@@ -276,3 +339,28 @@ $env:WARP_CACHE_PATH = "E:\OneDrive\Desktop\RC_WheelLeg-main\05_software\train\r
 按用户指定，将 `logs/rsl_rl/pointleg_stairs/2026-11-07_17-13-11_train_13_slow/model_12000.pt` 通过现有 `prepare_transfer("PointLeg-SteppingStones-v0", source, "stairs_train_13_slow_12000_pretrained")` 迁移至 `logs/rsl_rl/pointleg_stepping_stones/stairs_train_13_slow_12000_pretrained/model_0.pt`，同目录保存 `transfer.json`。训练时使用 `--agent.resume True --agent.load-run stairs_train_13_slow_12000_pretrained --agent.load-checkpoint model_0.pt`。优化器、轮次和公共步数从0开始。
 
 迁移前核对了原观测列顺序、缩放、动作执行器与动作缩放。CPU逐张量核对原权重、Actor新增60列与Critic新增56列均置零、105/381/12接口及新检查点严格加载。源 SHA256 为 `28e87009fe6f19ff7c76361443f5130fbb4a6273d50f638cd7bd6f1269f4740b`，生成后再次核对一致。目标 SHA256 为 `554314e5c5ebbe1f1591648cbd5b941f8b62a2c43e74da8705362e64142a42b3`。验证范围限于配置、权重及CPU加载。
+
+## 2026-11-24 梅花桩自由步态重新迁移
+
+自由步态版本必须从平地 45/325 或同版本 105/381 检查点迁移，固定步态 123/399 检查点会明确拒绝完整续训。用户指定的源为 `sim2sim/policy/optical_policy/model_12000.pt`。迁移会复制共有输入列，任务新增列置零，优化器、迭代和课程全部重新开始，并写入 `pointleg_stepping_free_gait_v1` 元数据。迁移或训练命令不会自动启动，需由用户在新进程执行。
+
+
+2026-12-05 恢复 rc_mjlab 下原 uv run --locked --no-sync pointleg 命令。将缺少 pointleg 入口的 Python 3.14 .venv 保留为 .venv-before-restore-20261205，在原位置用 D:/tool/miniconda/envs/mjlab Python 3.11 创建含系统 site-packages 的虚拟环境，以无依赖安装的 editable pointleg 建立入口，并用 .pth 加入工作区 MuJoCo 3.12.0、MuJoCo Warp 3.12.0、Warp 1.17.0 和项目源代码。uv.lock 未变，新环境复用既有 Conda 与 artifacts，并非完整锁定依赖。原用户 uv 缓存下 pointleg list、项目缓存下 play --help 和 CUDA 导入检查通过，未启动回放。运行中的 train_13 进程不依赖这个 .venv。
+
+
+2026-12-05 用户要求停止 train_13。已停止进程 43048；终止后最新检查点为 logs/rsl_rl/pointleg_stepping_stones/2026-12-05_01-20-39_train_13/model_23100.pt，大小 6981183 字节。停止时无新增保存步骤，未验收策略效果。
+
+
+2026-12-05 按用户要求撤销此前环境调整。已将 .venv-before-restore-20261205 原样移回 .venv，删除新建 .venv、失败的 .venv-ordered-startup 和本次创建的 startup MuJoCo/Warp 目录及缓存。恢复的备份本身为缺少 pointleg 入口的 Python 3.14 环境，不能表述为训练前 Python 3.12 环境已恢复。训练已停止，日志和检查点保留。
+
+
+2026-12-05 恢复项目原 Python 3.12.2 锁定环境。发现原解释器 C:/Users/asus/AppData/Local/Programs/Python/Python312/python.exe 在正常用户权限下仍存在，原 MuJoCo nightly Windows wheel 存在 uv 缓存。先在独立目录 uv sync --locked 安装 111 包，再从缓存 uv sync --locked --offline 安装回 .venv。已验证 uv run --locked --no-sync pointleg list 与 play --help，Python 3.12.2、mujoco 3.12.1.dev975126947、mujoco-warp 3.12.0、warp 1.17.0、torch 2.11.0+cu128、CUDA 可用。未启动回放或训练。重建不是旧目录字节级恢复，uv.lock 未修改。原空 Python 3.14 环境备份为 .venv-before-python312-recovery。
+
+## 2026-12-14 梅花桩 train_4 续训完成
+
+PointLeg-SteppingStones-v0 使用 12 月 13 日已记录的起步姿态正则与分桩统计。原 2026-12-13_01-10-46_train_3 日志停于 8640，8997 未生成。原目录后续已不在原路径，基线使用启动前提取的事件数据。12 月 14 日从 model_8600.pt 完整恢复，命令为 pointleg train PointLeg-SteppingStones-v0 --log-root logs/rsl_rl --env.scene.num-envs 512 --agent.logger tensorboard --agent.upload-model False --agent.resume True --agent.max-iterations 2000 --agent.load-run ^2026-12-13_01-10-46_train_3$ --agent.load-checkpoint ^model_8600\.pt$ --agent.run-name train_4。未使用 hardness_final。10:26 至 14:44，2026-12-14_10-26-59_train_4 的 8600 至 10599 连续 2000 轮，退出码 0，检查点与事件标量有限。
+
+本进程加载 44 项奖励，未采用其后写入的 46 项版本。末 300 轮与基线末 300 轮对比，四足起步支撑 4.48→13.53 ms，干净起步仍为零，混合成功率 49.57%→49.81%。累计二桩约 97.77%，四桩约 7.98 万回合零成功，六桩未采样。单独的 2026-12-14_10-45-15_train_3 从 model_5998.pt 采用新版和最高难度，截至 7745 轮末 300 轮覆盖率 97.84%，后足落地与锁定均为零。未执行独立回放或实机验收。报告见 D:\AI\codex\2026-12-13\new-chat\outputs\梅花桩续训审查.md。
+
+源 SHA256 d4832c690ac07a90199f6b22cc287564bf257af8613b8971cdb9bd23acd31b77，输出 model_10599.pt SHA256 d7b41fa910184b4753d141729fdcb7d1571f23e0c4b1bbdbde6f150b1e7128f5。
+

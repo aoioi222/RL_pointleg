@@ -3,172 +3,1207 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PointLeg 训练命令生成器</title>
+<meta name="color-scheme" content="light dark">
+<title>PointLeg · 命令工作台</title>
 <style>
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #f3f6fa; color: #17243a; font: 15px/1.6 "Microsoft YaHei", sans-serif; }
-  main { max-width: 1050px; padding: 36px 20px 60px; margin: auto; }
-  h1 { margin: 0; font-size: 28px; }
-  .intro { color: #596b80; margin: 6px 0 24px; }
-  .panel, .card { background: white; border: 1px solid #dce4ee; border-radius: 12px; padding: 20px; box-shadow: 0 3px 12px #1c355c0a; }
-  label { display: block; font-weight: 600; margin-bottom: 6px; }
-  input, select { width: 100%; border: 1px solid #bdcbdc; border-radius: 7px; padding: 10px 12px; font: inherit; background: white; }
-  input:focus, select:focus { outline: 2px solid #a9c8ff; border-color: #3576dc; }
-  .settings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 16px; }
-  .hint { color: #5b6e82; margin: 12px 0 0; font-size: 13px; }
-  #status { min-height: 24px; color: #a54328; margin-top: 10px; }
-  .results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 20px; }
-  .card h2 { font-size: 17px; margin: 0 0 10px; }
-  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f5f8fc; border-radius: 7px; padding: 12px; min-height: 84px; font: 13px/1.55 Consolas, monospace; }
-  button { border: 0; background: #2563c9; color: white; border-radius: 7px; padding: 8px 16px; cursor: pointer; font: inherit; }
-  button:hover { background: #194da6; }
-  button:disabled { background: #a7b6c8; cursor: default; }
-  .copy-status { color: #446179; margin-left: 9px; font-size: 13px; }
-  @media (max-width: 650px) { .settings, .results { grid-template-columns: 1fr; } }
+:root{
+  color-scheme:light;
+  --bg:#f5f7fb;--paper:#fff;--ink:#17233e;--soft:#55647c;--mute:#68778e;--line:#e2e7ef;--edge:#d7dfeb;
+  --primary:#315ff4;--hover:#214bd6;--tint:#ebf1ff;--sub:#f4f6fa;--ok:#148267;--warn:#995610;--warnbg:#fff6e7;
+  --sky:#e2ecff;--haze:#f0f5ff;--shadow:0 3px 10px #23355605;--rail:218px;
+  --mono:"Cascadia Code",Consolas,"SFMono-Regular",monospace;
+}
+:root[data-theme=dark]{
+  color-scheme:dark;
+  --bg:#101520;--paper:#191f2d;--ink:#eef3fc;--soft:#bac6db;--mute:#9cabc3;--line:#2b3445;--edge:#3d495f;
+  --primary:#87a7ff;--hover:#aec3ff;--tint:#263859;--sub:#222a3a;--ok:#69d6ba;--warn:#f9c887;--warnbg:#3b2e20;
+  --sky:#213760;--haze:#1b263d;
+}
+*{ box-sizing:border-box }
+body{ margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif }
+h1,h2,p,pre{ margin:0 }
+h1{ font-size:28px;letter-spacing:-.6px;line-height:1.4 }
+h2{ font-size:16px;font-weight:650 }
+a{ color:var(--primary);text-decoration:none }
+button,input,select{ font:inherit;color:inherit }
+button,a,summary,select{ cursor:pointer;touch-action:manipulation }
+button{ display:inline-flex;align-items:center;justify-content:center;gap:7px;background:none;border:0;border-radius:8px;padding:7px 10px;font-weight:500 }
+button:hover:not(:disabled){ background:var(--sub);color:var(--primary) }
+button:disabled{ opacity:.48;cursor:not-allowed }
+:focus-visible{ outline:3px solid #6697ff88;outline-offset:2px }
+[hidden]{ display:none!important }
+.ico{ width:18px;height:18px;display:inline-block;vertical-align:middle;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8;flex:none }
+.icon{ padding:8px;color:var(--soft) }
+.row,.between,.brand,.navlink,.heading,.termhead,.toolrow,.crumb,.mark{ display:flex;align-items:center;gap:10px }
+.between,.termhead{ justify-content:space-between }
+.small{ color:var(--mute);font-size:12px }
+aside{ display:flex;flex-direction:column;position:fixed;inset:0 auto 0 0;width:var(--rail);background:var(--paper);border-right:1px solid var(--line);overflow-y:auto;z-index:5;padding:0 14px 16px;scrollbar-width:thin }
+.brand{ height:78px;flex:none;padding-left:10px;color:var(--ink);font:bold 22px "Segoe UI",sans-serif;letter-spacing:-.9px }
+.logo{ width:35px;height:35px;filter:drop-shadow(0 4px 6px #315ff42b) }
+.group{ margin:20px 13px 8px;color:var(--mute);font-size:12px;letter-spacing:.7px }
+.group:first-child{ margin-top:10px }
+.navlink{ position:relative;padding:10px 14px;gap:13px;margin:3px 0;border-radius:9px;color:var(--soft);font-weight:500 }
+.navlink:hover{ background:var(--sub) }
+.navlink[aria-current]{ background:var(--tint);color:var(--primary);font-weight:650 }
+.navlink[aria-current]::after{ content:"";margin-left:auto;width:6px;height:6px;border-radius:50%;background:currentColor }
+.navlink .ico{ width:19px;height:19px }
+.sidebottom{ margin-top:auto;padding-top:22px }
+.local{ padding:18px 14px 3px;border-top:1px solid var(--line);font-size:13px;color:var(--soft) }
+.dot{ display:inline-block;width:7px;height:7px;background:#29b788;box-shadow:0 0 0 4px #29b78817;border-radius:50%;flex:none }
+#shell{ margin-left:var(--rail) }
+header{ height:66px;padding:0 clamp(22px,3vw,52px);background:var(--paper);border-bottom:1px solid var(--line) }
+.crumb{ gap:8px;min-width:0 }
+.crumb>button{ padding-left:0;color:var(--ink);font-weight:600 }
+.crumb>button:hover:not(:disabled){ background:none }
+.crumb>button span{ max-width:21vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.crumb .ico{ color:var(--mute);width:17px }
+.crumb .slash{ color:var(--edge);margin:0 4px }
+.crumb .work{ font-size:13px;color:var(--soft) }
+header .row{ gap:6px }
+.search{ color:var(--mute);font-size:13px;border:1px solid var(--line);background:var(--bg);margin-right:10px;min-height:34px }
+.search kbd{ margin-left:44px }
+kbd{ font:11px/1.5 "Segoe UI",sans-serif;padding:0 5px;border:1px solid var(--edge);border-radius:4px;background:var(--paper);white-space:nowrap }
+main{ max-width:1290px;margin:auto;padding:26px clamp(22px,3vw,52px) 48px }
+.hero{ position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(105deg,var(--haze),var(--sky));min-height:134px;border-radius:16px;display:flex;flex-direction:column;justify-content:center;gap:7px;padding:24px 39% 24px 28px;box-shadow:inset 0 0 0 1px #6998df1c }
+.hero p{ color:var(--soft);line-height:1.7 }
+.art{ position:absolute;right:0;top:50%;transform:translateY(-50%);height:100%;width:auto;z-index:-1 }
+[data-theme=dark] .art{ opacity:.88 }
+.columns{ display:grid;grid-template-columns:minmax(0,1.13fr) minmax(0,1fr);gap:22px;align-items:start;margin-top:22px }
+.card, .terminal{ background:var(--paper);border-radius:15px;border:1px solid var(--line);box-shadow:var(--shadow);min-width:0 }
+.config{ padding:21px 24px 22px }
+.heading{ margin-bottom:20px;min-height:26px;justify-content:space-between }
+.heading h2,.quick h2{ display:flex;align-items:center;gap:9px }
+.heading .ico,.quick h2 .ico{ color:var(--primary) }
+.link{ padding:3px 0;font-size:13px;color:var(--mute);gap:5px }
+.link .ico{ width:15px;height:15px;color:inherit }
+.link:hover:not(:disabled){ background:none;color:var(--primary) }
+.stack,.morebody{ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 16px }
+.stack>*,.morebody>*{ min-width:0 }
+.wide{ grid-column:1/-1 }
+.field>label,.label{ display:block;font-size:13px;font-weight:600;margin:0 0 7px }
+input:not([type=checkbox]),select{ background:var(--paper);width:100%;min-width:0;height:41px;padding:0 12px;font-size:14px;outline:none;border:1px solid var(--edge);border-radius:8px;transition:border-color .15s }
+input::placeholder{ color:var(--mute);opacity:.85;font-size:13px }
+input:not([type=checkbox]):focus,select:focus{ box-shadow:0 0 0 3px #4274f41a;border-color:var(--primary) }
+input:not([type=checkbox])[aria-invalid=true],select[aria-invalid=true]{ border-color:#dc893c }
+.inputbox{ position:relative;display:flex;align-items:center }
+.inputbox>.ico{ position:absolute;left:12px;color:var(--mute);width:17px;pointer-events:none }
+.inputbox input.hasicon,.inputbox select.hasicon{ padding-left:38px }
+.inputbox input.hasclear{ padding-right:36px }
+.inputbox button{ position:absolute;right:5px;padding:6px }
+.inputbox button .ico{ height:15px;width:15px }
+.select select{ appearance:none;padding-right:32px;text-overflow:ellipsis }
+.select>.ico:last-child{ right:12px;left:auto }
+.seg{ padding:4px;background:var(--sub);display:flex;border-radius:10px;gap:4px }
+.seg button{ flex:1;min-width:0;color:var(--soft);padding:7px 4px;font-size:13px;font-weight:550 }
+.seg [aria-pressed=true],.seg [aria-pressed=true]:hover:not(:disabled){ background:var(--paper);color:var(--primary);box-shadow:0 1px 5px #2136521c }
+.hint,.notice{ font-size:12.5px;color:var(--mute);line-height:1.7;overflow-wrap:anywhere }
+.hint{ margin-top:6px }
+.notice{ display:flex;gap:8px;align-items:flex-start;background:var(--sub);padding:11px 13px;border-radius:8px;color:var(--soft) }
+.notice .ico{ margin-top:2px;width:16px;height:16px }
+.warn{ background:var(--warnbg);color:var(--warn) }
+#message{ margin-top:16px }
+.check{ display:flex;align-items:center;gap:9px;cursor:pointer;font-size:13px;color:var(--soft) }
+input[type=checkbox]{ accent-color:#315ff4;width:16px;height:16px;flex:none;margin:0;cursor:pointer }
+details{ border-top:1px solid var(--line);padding-top:15px;margin-top:3px }
+summary{ display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--soft);list-style:none }
+summary::-webkit-details-marker{ display:none }
+summary .ico:last-child{ margin-left:auto }
+details[open] summary .ico:last-child{ transform:rotate(180deg) }
+.morebody{ margin-top:18px }
+.output{ min-width:0;display:grid;gap:18px;position:sticky;top:16px }
+.terminal{ background:#151e32;color:#edf3ff;border:1px solid #202d46;box-shadow:0 5px 13px #14233c0d;overflow:hidden }
+.termhead{ padding:12px 17px 12px 21px;border-bottom:1px solid #ffffff17 }
+.termhead .row{ font-size:14px;font-weight:600;gap:9px }
+.termhead .row>.ico{ color:#98b7ff;width:20px;height:20px }
+.termhead .actions{ display:flex;gap:3px }
+.terminal button:not(.primary){ color:#b8c6e0;padding:6px 7px;font-size:12px }
+.terminal button:hover:not(:disabled,.primary){ color:white;background:#ffffff15 }
+.terminal #star[aria-pressed=true]{ color:#ffca68 }
+#star[aria-pressed=true] .ico{ fill:currentColor }
+pre{ font:13.5px/1.8 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2 }
+#preview{ padding:18px 22px;min-height:164px;max-height:44vh;overflow:auto;scrollbar-color:#425471 transparent;scrollbar-width:thin }
+.opt{ color:#88c4ff }
+.lit{ color:#9ce5ce }
+.val{ color:#ffcf8c }
+.exe{ color:#c8aeff;font-weight:600 }
+.wait{ color:#aebfda;font:14px/1.9 "Microsoft YaHei UI",sans-serif }
+.termfoot{ padding:2px 20px 19px;gap:12px }
+.primary,.termfoot .primary{ background:#3664f7;color:white;padding:10px 18px;font-weight:600;box-shadow:0 2px 4px #143aba18 }
+.primary:hover:not(:disabled){ background:#2753e3;color:white }
+.termfoot .primary{ flex:1;min-height:41px }
+.termfoot kbd{ border-color:#ffffff4a;background:#ffffff12;color:white;font-weight:400;margin-left:4px }
+.termfoot .check{ color:#becbe2;font-size:12px;gap:6px }
+.termfoot input{ width:14px;height:14px;color-scheme:dark }
+.quick{ padding:18px 21px 9px }
+.quick h2{ font-size:15px;margin-bottom:7px }
+.toolrow{ width:100%;justify-content:flex-start;gap:11px;border-radius:7px;font-size:13px;text-align:left;padding:11px 3px;color:var(--soft);overflow-wrap:anywhere }
+.toolrow+.toolrow{ border-top:1px solid var(--line);border-radius:0 }
+.toolrow .ico{ width:16px;height:16px;color:var(--mute) }
+.toolrow .ico:last-child{ margin-left:auto }
+.toolrow:hover .ico{ color:var(--primary) }
+.toolrow span{ min-width:0 }
+.toolrow small{ color:var(--mute);font-size:12px;display:block;font-weight:400 }
+.aux{ margin-top:20px;color:var(--mute);font-size:12px;display:flex;align-items:center;gap:7px;line-height:1.7 }
+.aux .ico{ width:15px }
+.history{ margin-top:22px;padding:22px }
+.history .seg{ width:245px }
+.record{ border-top:1px solid var(--line);padding:18px 0 }
+.record pre{ background:var(--sub);border-radius:8px;font-size:13px;padding:12px 16px;margin-top:10px;max-height:180px;overflow:auto }
+.record .between,.history>.between{ flex-wrap:wrap }
+.record .row{ gap:6px }
+.record button{ font-size:13px;color:var(--soft) }
+.empty{ padding:48px 5%;text-align:center;color:var(--mute) }
+dialog{ width:min(520px,92vw);border:none;box-shadow:0 16px 100px #06153145;background:var(--paper);color:var(--ink);border-radius:16px;padding:22px }
+dialog::backdrop,#shade{ background:#0a183e52;backdrop-filter:blur(3px) }
+dialog p{ color:var(--soft);margin:12px 0;line-height:1.85 }
+dialog .primary{ margin-top:20px;width:100% }
+#matches{ margin-top:10px;overflow:auto;max-height:50vh }
+#toast{ position:fixed;left:50%;bottom:28px;z-index:10;transform:translateX(-50%);border-radius:9px;background:#101b32;color:white;box-shadow:0 5px 20px #18254122;padding:11px 18px;max-width:92vw;width:max-content }
+#menu,#shade{ display:none }
+@media(max-height:780px){
+  .brand{ height:62px }.navlink{ padding:8px 13px;margin:1px 0 }.group{ margin:15px 13px 5px }.sidebottom{ padding-top:15px }
+  main{ padding-top:18px }.hero{ min-height:112px;padding-block:16px }.columns{ margin-top:17px }
+  .stack{ row-gap:14px }.config{ padding:17px 20px }.heading{ margin-bottom:15px }
+}
+@media(max-width:1190px){
+  :root{ --rail:192px }main,header{ padding-inline:22px }.columns{ gap:16px }.config{ padding:18px }.stack{ column-gap:12px }
+  .hero{ min-height:118px }.termfoot kbd{ display:none }#preview{ padding:15px 18px;font-size:13px }
+}
+@media(max-width:1000px){
+  #shell{ margin-left:0 }#menu{ display:inline-flex;padding:6px }
+  aside{ width:228px;visibility:hidden;transform:translateX(-101%) }
+  .open aside{ visibility:visible;transform:none }.open #shade{ display:block;position:fixed;inset:0;z-index:4 }
+  .search kbd{ margin-left:14px }
+}
+@media(max-width:780px){
+  .columns{ grid-template-columns:minmax(0,1fr) }.output{ position:static }.art{ right:-38px;height:85% }
+  main{ max-width:660px;padding:16px }.hero{ padding:18px 36% 18px 18px }.hero p{ font-size:13px }h1{ font-size:24px }
+  header{ height:55px;padding-inline:12px }.work,.slash,.search span,.search kbd{ display:none }
+  .search{ border:0;background:none;margin:0;padding:7px }.crumb>button span{ max-width:34vw }
+  #preview{ max-height:none;min-height:120px }
+}
+@media(max-width:540px){
+  .hero{ padding-right:12px;gap:4px;min-height:104px }.hero p{ max-width:65%;font-size:12px }.art{ height:77%;right:-45px;mask-image:linear-gradient(90deg,transparent 38%,black 53%) }
+  .config,.history{ padding:16px }.stack{ gap:14px 12px }main{ padding:12px }.columns,.history{ margin-top:12px }
+  .termfoot{ padding:4px 15px 15px }.termhead{ padding:10px 12px 10px 16px }.termhead .row{ gap:6px }
+  .record .between{ gap:5px }.seg button{ font-size:12.5px } .history .seg{ width:192px }
+}
+@media(max-width:370px){ .art{ display:none }.hero p{ max-width:none }.stack,.morebody{ grid-template-columns:1fr } }
 </style>
 </head>
 <body>
-<main>
-  <h1>PointLeg 训练命令生成器</h1>
-  <p class="intro">粘贴检查点路径，选择需要的命令并复制到 PowerShell。</p>
-  <section class="panel">
-    <label for="path">模型文件路径</label>
-    <input id="path" type="text" spellcheck="false" placeholder="例如 E:\项目\logs\rsl_rl\pointleg_stepping_stones\运行目录\model_19899.pt">
-    <div class="settings">
-      <div><label for="task">当前任务</label><select id="task"><option value="auto">根据模型目录自动识别</option></select></div>
-      <div><label for="envs">训练环境数</label><select id="envs"><option>1</option><option>2</option><option>4</option><option>8</option><option>16</option><option>32</option><option>64</option><option>128</option><option>256</option><option selected>512</option><option>1024</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option><option>32768</option><option>65536</option></select></div>
-      <div><label for="iterations">训练轮数</label><input id="iterations" type="number" min="1" step="1" value="1000"></div>
-      <div><label for="runName">新运行名称</label><input id="runName" type="text" value="train_1" spellcheck="false"></div>
-      <div><label for="outputRun">迁移输出名称</label><input id="outputRun" type="text" value="node_pretrained" spellcheck="false"></div>
-      <div><label for="transferTask">迁移目标任务</label><select id="transferTask"></select></div>
+<div id="shade"></div>
+<aside id="rail">
+  <a class="brand" href="#train" aria-label="PointLeg 训练首页">
+    <svg class="logo" viewBox="0 0 36 36" aria-hidden="true">
+      <rect width="36" height="36" rx="10" fill="#345ff5"/>
+      <path d="M6 25 15 9h5l-9 16zm9 0 8-14 7 14h-5l-2.4-5-2.7 5z" fill="white"/>
+      <circle cx="16.8" cy="26.6" r="2.5" fill="#88e7ff"/>
+    </svg>PointLeg
+  </a>
+  <nav id="nav" aria-label="页面导航"></nav>
+  <div class="sidebottom"><div class="local row"><i class="dot"></i>本地模式</div></div>
+</aside>
+<div id="shell">
+  <header class="between">
+    <div class="crumb">
+      <button id="menu" class="icon" aria-label="打开导航" aria-controls="rail" aria-expanded="false" data-icon="menu"></button>
+      <button id="directory" title="设置项目目录"></button><span class="slash">/</span><span class="work">命令工作台</span>
     </div>
-    <p class="hint">命令适用于 Windows PowerShell，请先运行 <code>cd E:\OneDrive\Desktop\RC_WheelLeg-main\05_software\train\rc_mjlab</code>。续训从输入路径中的实验目录查找模型，回放使用当前任务，迁移使用单独选择的目标任务。页面无法检查文件是否存在或模型是否兼容；迁移输出目录不能已存在。</p>
-    <div id="status" role="status" aria-live="polite"></div>
-  </section>
-  <section id="results" class="results" aria-label="生成的命令"></section>
-</main>
+    <div class="row">
+      <button id="search" class="search" aria-label="搜索命令" data-icon="search"><span>搜索命令</span><kbd>Ctrl K</kbd></button>
+      <button id="theme" class="icon" title="切换明暗主题" aria-label="切换明暗主题"></button>
+      <button id="help" class="icon" title="使用帮助" aria-label="使用帮助" data-icon="help"></button>
+    </div>
+  </header>
+  <main>
+    <div class="hero">
+      <h1 id="title"></h1><p id="intro"></p>
+      <svg class="art" viewBox="0 0 500 140" aria-hidden="true">
+        <defs>
+          <linearGradient id="fade"><stop stop-color="#fff" stop-opacity="0"/><stop offset=".58" stop-color="#fff"/></linearGradient>
+          <mask id="soft"><rect width="500" height="140" fill="url(#fade)"/></mask>
+          <linearGradient id="casing" x2=".3" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#9cbcff"/></linearGradient>
+          <linearGradient id="metal" x2=".2" y2="1"><stop stop-color="#5687ff"/><stop offset="1" stop-color="#2145a8"/></linearGradient>
+          <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="6" cy="6" r=".8" fill="#5687ee" opacity=".32"/></pattern>
+          <g id="motor" stroke="#284eac" stroke-width="1.15">
+            <circle r="9" fill="url(#casing)"/><circle r="6" fill="url(#metal)"/><circle r="2.7" fill="#d6e5ff"/>
+            <path d="M-5-5.7h1M4 5.7h1M4-5.7h1M-5 5.7h1"/>
+          </g>
+          <g id="leg" stroke="#2e56b1" stroke-linejoin="round">
+            <path d="m-22 32 24 33 3-1-21-36z" fill="url(#metal)" stroke-width="1.6"/>
+            <path d="m-18 34 18 25" stroke="#bed4ff" stroke-width="1.5"/>
+            <circle cx="4" cy="66" r="3.7" fill="#1b397c"/>
+            <path d="m-7-4-18 31 1 6 7 3 20-26L8 4z" fill="url(#casing)" stroke-width="1.5"/>
+            <path d="m-4 9-13 17-2-1 9-16z" fill="#4c7ff5"/>
+            <circle cx="-20" cy="31" r="5.3" fill="#2c57be"/><circle cx="-20" cy="31" r="2.4" fill="#c6daff"/>
+            <use href="#motor"/>
+          </g>
+        </defs>
+        <g mask="url(#soft)">
+          <rect width="500" height="140" fill="url(#dots)"/>
+          <g id="landscape" stroke="#6896ee" stroke-width=".8" fill="none" opacity=".55"></g>
+          <path d="M180 79h70l24-27h29m107-7h26l15-18h35M214 119h42l12-12" stroke="#6995f4" stroke-dasharray="3 3" fill="none"/>
+          <path d="M246 34h10m-5-5v10m186 48h10m-5-5v10M153 61h9m-4.5-4.5v9" stroke="#618df4" stroke-width="1.4"/>
+          <g fill="#497df2"><circle cx="180" cy="79" r="2.5"/><circle cx="250" cy="79" r="2.5"/><circle cx="451" cy="27" r="2.5"/></g>
+        </g>
+        <g transform="translate(6 -1)">
+          <ellipse cx="338" cy="110" rx="82" ry="10" transform="rotate(6 338 110)" fill="#4279ef" opacity=".13"/>
+          <g opacity=".92"><use href="#leg" transform="translate(304 29) rotate(7)"/><use href="#leg" transform="translate(390 41) rotate(-7)"/></g>
+          <g stroke="#264ba9" stroke-linejoin="round" stroke-width="1.5">
+            <path d="m276 33 23-14 85 10 11 7v13l-28 17-81-12-10-9z" fill="url(#metal)"/>
+            <path d="m276 33 23-14 85 10 11 7-27 15z" fill="url(#casing)"/>
+            <path d="m284 35 79 13 5 15-65-9-17-6z" fill="#e5efff"/>
+            <path d="m367 50 28-14v13l-27 16z" fill="#1b3b88"/>
+            <path d="m376 52 13-7" stroke="#65e4ff" stroke-width="3"/>
+            <path d="m303 27 15-7 34 4 2 4-14 7-36-5z" fill="#739eff"/>
+            <path d="m309 27 9-4 28 4-8 4z" fill="#264fc0" stroke="none"/>
+            <path d="m309 43 16 3m-17 0 16 3m-17 0 16 3" stroke-width="1"/>
+            <path d="m338 48 13 2-2 5-14-2z" fill="#4979ec" stroke="none"/>
+          </g>
+          <use href="#leg" transform="translate(281 42) rotate(12)"/>
+          <use href="#leg" transform="translate(366 56) rotate(-12)"/>
+        </g>
+      </svg>
+    </div>
+    <div class="columns" id="editor">
+      <section class="card config">
+        <div class="heading">
+          <h2 id="formtitle"></h2>
+          <button id="reset" class="link" data-icon="reset" title="重置本页参数，保留共享任务和模型">重置参数</button>
+        </div>
+        <div id="fields" class="stack"></div>
+        <div id="message" role="status" hidden></div>
+      </section>
+      <div class="output">
+        <section class="terminal" aria-label="命令预览">
+          <div class="termhead">
+            <h2 class="row" data-icon="terminal">PowerShell</h2>
+            <div class="actions">
+              <button id="format" title="切换单行与多行格式"></button>
+              <button id="star" title="收藏配置" aria-label="收藏配置" data-icon="star"></button>
+              <button id="save" title="下载 PowerShell 脚本" aria-label="下载 PowerShell 脚本" data-icon="download"></button>
+            </div>
+          </div>
+          <pre id="preview" tabindex="0"></pre>
+          <div class="termfoot between">
+            <label class="check" title="在命令前切换到项目根目录"><input id="withRoot" type="checkbox">包含 cd</label>
+            <button class="primary" id="copy" data-icon="copy">复制命令<kbd>Ctrl ↵</kbd></button>
+          </div>
+        </section>
+        <section class="card quick"><h2 data-icon="bolt">快捷操作</h2><div id="quick"></div></section>
+      </div>
+    </div>
+    <section class="card history" id="library" hidden></section>
+    <p class="aux" id="tip"></p>
+  </main>
+</div>
+<dialog id="modal" aria-labelledby="modalTitle"></dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div>
 <script>
-const fields = ['path', 'envs', 'iterations', 'runName', 'outputRun', 'task', 'transferTask'].map(id => document.getElementById(id));
-const [pathInput, envInput, iterationInput, runInput, outputInput, taskInput, transferInput] = fields;
-const tasks = [
-  ['PointLeg-Flat-v0', 'pointleg_flat'],
-  ['PointLeg-HighStep-v0', 'pointleg_high_step'],
-  ['PointLeg-Elevation-v0', 'pointleg_elevation'],
-  ['PointLeg-Stairs-v0', 'pointleg_stairs'],
-  ['PointLeg-Slope-v0', 'pointleg_slope'],
-  ['PointLeg-Rough-v0', 'pointleg_rough'],
-  ['PointLeg-RoughMixed-v0', 'pointleg_rough'],
-  ['PointLeg-SteppingStones-v0', 'pointleg_stepping_stones'],
-  ['PointLeg-Crawl-v0', 'pointleg_crawl'],
-  ['PointLeg-Jump-v0', 'pointleg_jump']
-];
-tasks.forEach(([id]) => {
-  const option = document.createElement('option');
-  option.value = id;
-  option.textContent = id;
-  taskInput.appendChild(option);
-  if (['PointLeg-Elevation-v0', 'PointLeg-Stairs-v0', 'PointLeg-Slope-v0', 'PointLeg-SteppingStones-v0', 'PointLeg-Jump-v0'].includes(id)) {
-    const target = document.createElement('option');
-    target.value = id;
-    target.textContent = id;
-    transferInput.appendChild(target);
-  }
-});
-transferInput.value = 'PointLeg-SteppingStones-v0';
-const results = document.getElementById('results');
-const status = document.getElementById('status');
-const labels = ['Mujoco 看仿真一个', 'Viser 看仿真一个', '看曲线', '继续训练', 'Mujoco 看仿真四个', 'Viser 看仿真四个', '迁移模型'];
-const cards = labels.map(label => {
-  const card = document.createElement('article');
-  card.className = 'card';
-  const title = document.createElement('h2');
-  title.textContent = label;
-  const code = document.createElement('pre');
-  code.textContent = '输入模型路径后自动生成';
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.textContent = '复制命令';
-  button.disabled = true;
-  const message = document.createElement('span');
-  message.className = 'copy-status';
-  message.setAttribute('aria-live', 'polite');
-  button.addEventListener('click', async () => {
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(code.textContent);
-      } else {
-        const area = document.createElement('textarea');
-        area.value = code.textContent;
-        area.style.position = 'fixed';
-        area.style.opacity = '0';
-        document.body.appendChild(area);
-        area.select();
-        const copied = document.execCommand('copy');
-        area.remove();
-        if (!copied) throw new Error('copy failed');
-      }
-      message.textContent = '已复制';
-    } catch (_) {
-      message.textContent = '复制失败，请手动选中命令复制';
-    }
-  });
-  card.append(title, code, button, message);
-  results.appendChild(card);
-  return {code, button, message};
-});
-const quote = value => "'" + value.replace(/'/g, "''") + "'";
-const regexLiteral = value => '^' + value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$';
-function render() {
-  let path = pathInput.value.trim();
-  if ((path.startsWith('"') && path.endsWith('"')) || (path.startsWith("'") && path.endsWith("'"))) path = path.slice(1, -1);
-  path = path.replace(/\//g, '\\');
-  const match = path.match(/^([a-zA-Z]:\\|\\\\[^\\]+\\[^\\]+\\)(.+)\\([^\\]+)\\([^\\]+\.pt)$/i);
-  const envs = envInput.value;
-  const iterations = iterationInput.value;
-  const runName = runInput.value.trim();
-  const outputRun = outputInput.value.trim();
-  const validOutputRun = !!outputRun && outputRun !== '.' && outputRun !== '..' && !/[\\/:*?"<>|\r\n]/.test(outputRun);
-  let error = '';
-  if (path && !match) error = '请输入完整的 Windows .pt 模型文件路径。';
-  else if (!/^[1-9]\d*$/.test(envs) || !/^[1-9]\d*$/.test(iterations) || !runName) error = '训练环境数和训练轮数须为正整数，运行名称不能为空。';
-  else if (/[\\/:*?"<>|\r\n]/.test(runName)) error = '运行名称不能包含 Windows 文件名中的非法字符。';
-  status.textContent = error;
-  let commands = [];
-  if (match && !error) {
-    const folder = path.slice(0, path.lastIndexOf('\\'));
-    const run = match[3];
-    const model = match[4];
-    const experimentPath = folder.slice(0, folder.lastIndexOf('\\'));
-    const experimentName = experimentPath.slice(experimentPath.lastIndexOf('\\') + 1).toLowerCase();
-    let logRoot = experimentPath.slice(0, experimentPath.lastIndexOf('\\'));
-    if (/^[a-zA-Z]:$/.test(logRoot)) logRoot += '\\';
-    const candidates = tasks.filter(([, experiment]) => experiment === experimentName);
-    const selected = tasks.find(([id]) => id === taskInput.value);
-    const currentTask = selected ? selected[0] : candidates.length === 1 ? candidates[0][0] : '';
-    const matchesDirectory = selected ? selected[1] === experimentName : candidates.length === 1;
-    const play = 'uv run --locked --no-sync pointleg play ' + currentTask;
-    commands = [
-      currentTask ? play + ' --num-envs 1 --viewer native --checkpoint-file ' + quote(path) : '',
-      currentTask ? play + ' --num-envs 1 --checkpoint-file ' + quote(path) : '',
-      'uv run --locked --no-sync tensorboard --logdir ' + quote(folder),
-      matchesDirectory ? 'uv run --locked --no-sync pointleg train ' + currentTask + ' --log-root ' + quote(logRoot) + ' --env.scene.num-envs ' + envs + ' --agent.logger tensorboard --agent.upload-model False --agent.resume True --agent.max-iterations ' + iterations + ' --agent.load-run ' + quote(regexLiteral(run)) + ' --agent.load-checkpoint ' + quote(regexLiteral(model)) + ' --agent.run-name ' + quote(runName) : '',
-      currentTask ? play + ' --num-envs 4 --viewer native --checkpoint-file ' + quote(path) : '',
-      currentTask ? play + ' --num-envs 4 --checkpoint-file ' + quote(path) : '',
-      validOutputRun ? 'uv run pointleg transfer ' + transferInput.value + ' --checkpoint-file ' + quote(path) + ' --output-run ' + quote(outputRun) : ''
-    ];
-    if (!currentTask) status.textContent = candidates.length > 1 ? '该实验目录对应多个任务，请选择当前任务。' : '无法识别该实验目录，请选择当前任务；续训仅支持任务对应的实验目录。';
-    else if (!matchesDirectory) status.textContent = '选择的任务与模型所在的实验目录不一致，已暂停生成续训命令。';
-    else status.innerHTML = '当前任务：' + currentTask + '。'+ '<br>' + '续训日志根目录：' + logRoot;
-    if (!validOutputRun) status.textContent += ' 迁移输出名称须为有效的单个目录名称。';
-  }
-  cards.forEach((card, i) => {
-    card.code.textContent = commands[i] || (match && !error ? (i === 6 ? '请输入有效的迁移输出名称。' : '请根据提示选择与模型对应的任务。') : '输入有效参数后自动生成');
-    card.button.disabled = !commands[i];
-    card.message.textContent = '';
-  });
+'use strict';
+const icons = {
+  train:'M12 3 2 8l10 5 10-5z M2 12l10 5 10-5 M2 16l10 5 10-5',
+  play:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M10 8l6 4-6 4z',
+  evaluate:'M8 5H6a2 2 0 0 0-2 2v13a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V7a2 2 0 0 0-2-2h-2 M8 3h8v4H8z M8 14l3 3 5-6',
+  transfer:'M3 7h17l-4-4 M21 17H4l4 4 M16 11l4-4M8 13l-4 4',
+  board:'M3 3v17h18 M7 15l4-5 4 2 5-7 M16 5h4v4',
+  sim:'M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10 M7 5l10 5',
+  export:'M12 16V3m-5 5 5-5 5 5 M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5',
+  route:'M9 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M21 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M9 6h8a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h8',
+  check:'M3 12h5l3-9 4 18 3-9h3',
+  tools:'M14 6a5 5 0 0 0-1 5L4 20l-1-1 9-9a6 6 0 0 1 7-7l-4 4 2 2 4-4a6 6 0 0 1-8 7',
+  history:'M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v6l4 2',
+  menu:'M3 6h18M3 12h18M3 18h18', down:'m6 9 6 6 6-6', next:'m9 6 6 6-6 6', close:'M6 6l12 12M6 18 18 6',
+  folder:'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10h18',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6',
+  moon:'M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14z',
+  sun:'M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+  help:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2 M12 17h.01',
+  info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v5 M12 8h.01',
+  reset:'M3 10a9 9 0 1 1 1 7 M3 4v6h6',
+  adjust:'M3 7h3m4 0h11M3 17h11m4 0h3 M10 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M18 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  terminal:'m4 5 7 7-7 7 M12 19h8',
+  copy:'M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2',
+  star:'m12 2 3.1 6.4 7 1-5 5 1.1 7L12 18l-6.2 3.4 1.1-7-5-5 7-1z',
+  download:'M12 3v13m-5-5 5 5 5-5 M4 16v4h16v-4',
+  bolt:'M14 2 4 14h7l-1 8L20 10h-7z',
+  list:'M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1',
+  wrap:'M3 6h18M3 12h14a3 3 0 0 1 0 6h-5m3-3-3 3 3 3M3 18h4'
+};
+const icon = name => '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="'+icons[name]+'"/></svg>';
+const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+const groups = {
+  '训练与分析':['train','play','evaluate','transfer','board'],
+  '仿真与导出':['sim','export','route'],
+  '项目工具':['check','tools','history']
+};
+const pages = {
+  train:['训练与续训','选择任务和训练模式，生成 PointLeg 训练命令。','训练参数','train debug resume 从头 继续训练 六桩 最高解锁等级 hardness_final'],
+  play:['策略回放','在 MuJoCo 或 Viser 中查看策略表现。','回放参数','play viewer 录像 最高难度 hardness_final'],
+  evaluate:['策略评估','配置固定评估集，输出 JSON 报告。','评估参数','evaluate nominal robust 鲁棒'],
+  transfer:['权重迁移','将已有策略迁移到新任务，从第 0 轮开始。','迁移参数','transfer 模型'],
+  board:['TensorBoard','按实验或运行目录查看训练曲线。','日志设置','曲线 日志 端口'],
+  sim:['Sim2Sim','在原生 CPU MuJoCo 中验证点足策略。','仿真参数','sim2sim 多策略 零动作 检查 梅花桩 高墙 匍匐 场地 onnx'],
+  export:['ONNX 导出','导出策略并核对 PyTorch 与 ONNX 的推理结果。','导出参数','export 验证'],
+  route:['S2 赛程','配置独立的 S2 赛程，检查状态机与场地流程。','赛程设置','sim2sim_all_work s2_flow_check 自动'],
+  check:['检查与诊断','检查环境、任务接口和训练流程。','诊断选项','list 环境 测试 姿态 check_training 单元 GPU'],
+  tools:['工具箱','查找检查点、导航地图、点云和历史轮腿工具。','工具参数','PCD 路线 IK 复制 SHA256 轮腿'],
+  history:['收藏与历史','恢复收藏的参数，或再次复制最近使用的命令。','','记录 收藏 历史']
+};
+const tasks = {
+  Flat:['平地行走','flat'], HighStep:['高抬腿','high_step'], Elevation:['综合高程','elevation'],
+  Stairs:['楼梯','stairs'], Slope:['斜坡','slope'], Rough:['崎岖地形','rough'],
+  RoughMixed:['混合崎岖','rough'], TireArray:['轮胎阵','tire_array'], SteppingStones:['梅花桩','stepping_stones'],
+  Crawl:['匍匐','crawl']
+};
+const taskId = key => 'PointLeg-'+key+'-v0';
+const experiment = key => 'pointleg_'+tasks[key][1];
+const taskOptions = keys => Object.fromEntries(keys.map(k=>[k,tasks[k][0]+'  ·  '+taskId(k)]));
+const heights = ['Elevation','Stairs','Slope'];
+const targets = [...heights,'TireArray','SteppingStones'];
+const deviceOptions = {auto:'自动选择','cuda:0':'GPU · cuda:0',cpu:'CPU'};
+const checkItems = {
+  list:'列出所有任务',versions:'环境与依赖版本',gpu:'CUDA 可用性',sync:'恢复锁定环境',trainHelp:'训练参数帮助',playHelp:'回放参数帮助',
+  high:'高抬腿检查',elevation:'高程检查',stone:'梅花桩 CPU 单元检查',pose:'零动作姿态',ppo:'PPO 训练与恢复检查',
+  tests:'项目回归测试',s2tests:'S2 离线单元测试'
+};
+const toolItems = {
+  copy:'复制检查点并重设轮次',hash:'计算文件 SHA256',latest:'查找最近的检查点',
+  map:'地图与航点编辑器',avoid:'避障区域编辑器',safety:'路线安全检查',optimize:'候选路线优化',mirror:'镜像场地和航点',
+  sample:'PCD 降采样',transform:'PCD 平移与旋转',origin:'PCD 坐标原点变换',odin:'生成 Odin1 重定位坐标图'
+};
+const legacyItems = {
+  nav:'交互式导航',routeCheck:'路线仿真检查',experiments:'批量路线实验',manual:'键盘控制',legacy:'轮腿策略回放',slalom:'IK 绕桩',sweep:'IK 补偿扫描',
+  posture:'姿态编辑器',opt:'姿态分析',static:'静态姿态优化',friendly:'RL 姿态优化',diff:'差速扫描',mpc:'MPC 控制'
+};
+const UV = 'uv run --locked --no-sync ';
+const PL = UV+'pointleg ';
+const PY = UV+'python ';
+const withDeps = dir => 'uv run --locked --no-sync --with-requirements .\\'+dir+'\\requirements.txt python ';
+const simPy = withDeps('sim2sim_all_work');
+const logs = '.\\logs\\rsl_rl';
+const scene = '.\\sim2sim_all_work\\terrain\\scene_terrain.xml';
+const steppingPolicy = '.\\sim2sim_all_work\\policy\\optical_policy\\model_52297.pt';
+const multiPolicyHelp = '窗口默认使用 MuJoCo 快捷键，按 Esc 进入 Sim2Sim 键盘控制，再按 Esc 退出。多策略从平地槽位 1 启动，按 1 至 6 切换。梅花桩：Ctrl+F5 后按 6；高墙：Ctrl+4，选平地 1 并等待过渡后按 J；匍匐：Ctrl+6 后按 4，再用方向键调整速度。';
+const points = '.\\tools\\nav_tools\\points\\points_20260715_120154.json';
+const defaults = {
+  task:'auto',path:'',sourcePt:'',trainMode:'new',envs:'',iterations:'1000',runName:'train_1',saveInterval:'',seed:'',trainRoot:'',nan:false,video:false,
+  trainHighest:false,debugEnvs:'16',debugIter:'2',debugName:'debug',
+  viewer:'native',playEnvs:'1',playDevice:'auto',agent:'trained',hardnessFinal:false,record:false,frames:'200',
+  profile:'nominal',episodes:'100',report:'',evalDevice:'auto',speed:'0.2',wall:'0',targetWall:true,finalOnly:false,
+  transferTask:'SteppingStones',outputRun:'node_pretrained',boardMode:'auto',logDir:'',port:'6006',
+  simMode:'single',headless:false,duration:'',delay:'0',terrain:'auto',scene:'',velocity:false,vx:'0.3',vy:'0',wz:'0',trace:'',
+  onnx:'',s2Mode:'s2',s2Time:'180',phase:'30',s2Scene:'',policyDir:'',s2Trace:'',deadline:'180',s2Headless:false,
+  diagnostic:'list',checkDevice:'cuda:0',checkTask:'Elevation',viser:false,loadHigh:false,steps:'',
+  pcdMap:'1hao.pcd',tool:'copy',dest:'',counter:'0',resetSteps:false,points:'',pcd:'',pcdOut:'',x:'0',y:'0',yaw:'0',axis:'x',top:'10',ik:'slalom',wheelPolicy:''
+};
+
+// 路径遵循 Windows 语义，续训时对 Python 正则和 PowerShell 字符串分别转义。
+const clean = v => v.trim().replace(/^(["'])(.*)\1$/, '$2').replaceAll('/','\\');
+const quote = v => "'"+v.replaceAll("'","''")+"'";
+const pattern = v => '^'+v.replace(/[.*+?^{}$()|[\]\\]/g,'\\$&')+'$';
+const badName = v => !v || /[<>:"/\\|?*\x00-\x1f\u2018-\u201b]|[. ]$/.test(v)
+  || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(v);
+const rootPattern = /^(?:[a-z]:\\|\\\\[^\\]+\\[^\\]+(?:\\|$))/i;
+function validPath(path, absolute=false) {
+  if (!path || /[\x00-\x1f\u2018-\u201b]/.test(path) || (absolute && !rootPattern.test(path))) return false;
+  const rest = path.replace(rootPattern,'').replace(/\\$/,'');
+  return rest ? !rest.startsWith('-') && rest.split('\\').every(part=>part==='.' || part==='..' || !badName(part))
+    : rootPattern.test(path);
 }
-fields.forEach(field => field.addEventListener('input', render));
-render();
+function sameFile(a,b){
+  const normalize=path=>path.toLowerCase().replace(/\\\.(?=\\)/g,'');
+  return normalize(a)===normalize(b);
+}
+function projectFolder(){
+  if(location.protocol!=='file:') return '';
+  const path = decodeURIComponent(location.pathname);
+  const local = location.host ? '//'+location.host+path : path.replace(/^\/([A-Za-z]:)/,'$1');
+  return /\/tools\/[^/]+$/i.test(local) ? clean(local.replace(/\/tools\/[^/]+$/i,'')) : '';
+}
+function modelInfo(s){
+  const path=clean(s.path), parts=path.split('\\');
+  const name=parts.pop(), dir=parts.join('\\'), run=parts.pop(), exp=parts.pop()?.toLowerCase();
+  const matches=Object.keys(tasks).filter(t=>experiment(t)===exp);
+  const inferred=!path?'Flat':matches.length===1?matches[0]:'';
+  const task=s.task==='auto'?inferred:s.task;
+  const parent=parts.join('\\')||'.';
+  const logRoot=/^[a-z]:$/i.test(parent)?parent+'\\':parent;
+  const folder=/^[a-z]:$/i.test(dir)?dir+'\\':dir||'.';
+  return {path,name,folder,run,exp,logRoot,task,inferred,matches};
+}
+const directoryCommand = root => 'Set-Location -LiteralPath '+quote(root)+' -ErrorAction Stop';
+const lineBreak = ' '+String.fromCharCode(96)+'\n  ';
+function formatCommand(parts,root,multi){
+  const body=parts.join(multi?lineBreak:' ');
+  return root?directoryCommand(root)+'\n'+body:body;
+}
+const notice = (message,warn=false) => '<div class="notice wide'+(warn?' warn':'')+'">'+icon('info')+'<span>'+esc(message)+'</span></div>';
+
+// 表单、校验提示和命令参数共用页面定义。
+function build(page,s,root) {
+  const {path,name,folder,run,logRoot,task,inferred,matches}=modelInfo(s);
+  const fields=[],errors=[],parts=[],links=[],keys=[];
+  const add=(...args)=>parts.push(...args.filter(Boolean));
+  const error=(key,message)=>errors.push({key,message});
+  const note=(message,warn=false)=>fields.push(notice(message,warn));
+  const link=(label,to,patch={},symbol=to)=>links.push({label,to,patch,symbol});
+  const direct=(label,command,symbol)=>links.push({label,command,symbol});
+  function field(key,label,body,wide,hint=''){
+    keys.push(key);
+    fields.push('<div class="field'+(wide?' wide':'')+'"><label for="'+key+'">'+esc(label)+'</label>'+body+
+      (hint?'<div class="hint">'+esc(hint)+'</div>':'')+'</div>');
+  }
+  function input(key,label,placeholder='',wide=true,options={}){
+    const {symbol,hint,mode,list,value=s[key]}=options;
+    const clear=key==='path' && s.path;
+    const html='<div class="inputbox">'+(symbol?icon(symbol):'')+'<input type="text" autocomplete="off" spellcheck="false" id="'+key+
+      '" class="'+(symbol?'hasicon ':'')+(clear?'hasclear':'')+'" value="'+esc(value)+'" placeholder="'+esc(placeholder)+'"'+
+      (mode?' inputmode="'+mode+'"':'')+(list?' list="'+list+'"':'')+'>'+
+      (clear?'<button id="clearPath" title="清除路径" aria-label="清除路径">'+icon('close')+'</button>':'')+'</div>';
+    field(key,label,html,wide,hint);
+  }
+  function choose(key,label,items,wide=true,hint=''){
+    const options=Object.entries(items).map(([v,title])=>'<option value="'+v+'"'+(s[key]===v?' selected':'')+'>'+esc(title)+'</option>').join('');
+    field(key,label,'<div class="inputbox select"><select id="'+key+'">'+options+'</select>'+icon('down')+'</div>',wide,hint);
+    if(!Object.hasOwn(items,s[key])) error(key,'请重新选择'+label+'。');
+  }
+  function segment(key,title,items){
+    keys.push(key);
+    fields.push('<div class="seg wide" role="group" aria-label="'+title+'">'+Object.entries(items).map(([v,label])=>
+      '<button data-key="'+key+'" data-value="'+v+'" aria-pressed="'+(s[key]===v)+'">'+label+'</button>').join('')+'</div>');
+    if(!Object.hasOwn(items,s[key])) error(key,'请重新选择'+title+'。');
+  }
+  function check(key,label,wide=false){
+    keys.push(key);
+    fields.push('<label class="check'+(wide?' wide':'')+'"><input type="checkbox" id="'+key+'"'+(s[key]?' checked':'')+'>'+label+'</label>');
+  }
+  function more(start){
+    const extra=fields.splice(start);
+    fields.push('<details class="wide"><summary>'+icon('adjust')+'高级设置'+icon('down')+'</summary><div class="morebody">'+extra.join('')+'</div></details>');
+  }
+  function num(key,label,{min=1,max=Number.MAX_SAFE_INTEGER,decimal=false,placeholder='',optional=false,wide=false,list}={}){
+    const value=s[key].trim();
+    input(key,label,placeholder,wide,{mode:decimal?'decimal':'numeric',list});
+    if(!value && optional) return '';
+    if(!(decimal?/^-?(?:\d+\.?\d*|\.\d+)$/:/^\d+$/).test(value) || !Number.isFinite(+value) || +value<min || +value>max){
+      const range=max!==Number.MAX_SAFE_INTEGER?(min===Number.MIN_VALUE?'须大于零且不超过 '+max:'范围为 '+min+' 到 '+max):min>0?'须大于零':min===0?'不能为负数':'请检查格式';
+      error(key,label+'须为'+(decimal?'数值':'整数')+'，'+range+'。');
+      return '';
+    }
+    return String(+value);
+  }
+  function file(key,label,ext='',placeholder='',optional=true,absolute=false){
+    const value=clean(s[key]);
+    input(key,label,placeholder,true,{symbol:'folder'});
+    if(!value && optional) return '';
+    if(!validPath(value,absolute) || (ext && !value.toLowerCase().endsWith(ext))) error(key,'请输入有效的'+(absolute?'绝对':'')+ext+'路径。');
+    return value;
+  }
+  function model(need=true,allowOnnx=false){
+    const suffix=allowOnnx?'.pt、.pth 或 .onnx':'.pt 或 .pth';
+    input('path',need?'模型路径':'模型路径（可选）',need?'粘贴 '+suffix+' 文件路径':'粘贴检查点路径，自动切换到续训',true,{symbol:'folder'});
+    if(need && (!validPath(path) || !(allowOnnx?/\.(pt|pth|onnx)$/i:/\.pth?$/i).test(path))) error('path','请粘贴有效的 '+suffix+' 模型路径。');
+  }
+  function taskPicker(){
+    const auto=inferred ? tasks[inferred][0]+'  ·  '+taskId(inferred)+(path?'  (自动识别)':'  (默认)'):'根据模型目录自动识别';
+    choose('task','当前任务',{auto,...taskOptions(Object.keys(tasks))});
+    if(!task) error('task',matches.length>1?'Rough 与 RoughMixed 共用实验目录，请手动选择任务。':'无法从路径识别任务，请手动选择当前任务。');
+  }
+  function runField(key,label,wide=false){
+    const value=s[key].trim();
+    input(key,label,'输入单个目录名',wide);
+    if(badName(value) || value.startsWith('-')) error(key,label+'须是有效的单个 Windows 目录名。');
+    return quote(value);
+  }
+  const device=key=>s[key]!=='auto'?'--device '+s[key]:'';
+  const stones=task==='SteppingStones', id=taskId(task);
+  const validModel=validPath(path) && /\.pth?$/i.test(path);
+  const expDir=task?logs+'\\'+experiment(task):logs;
+  const boardDir=validModel?folder:expDir;
+  const board=dir=>UV+'tensorboard --logdir '+quote(dir);
+  const boardLink=()=>direct(validModel?'复制本次运行的 TensorBoard 命令':'复制任务的 TensorBoard 命令',board(boardDir),'board');
+  const taskLink=()=>direct('复制任务列表命令',PL+'list','list');
+  const sceneArg=value=>value?'--scene '+quote(value):'';
+  function playback(viewer,count,hardnessFinal,agent='trained'){
+    return [PL+'play '+id,hardnessFinal?'--hardness_final True':'','--num-envs '+count,'--viewer '+viewer,
+      agent==='trained'?'--checkpoint-file '+quote(path):'--agent '+agent].filter(Boolean);
+  }
+
+  if(page==='train'){
+    const resume=s.trainMode==='resume', debug=s.trainMode==='debug';
+    segment('trainMode','训练模式',{new:'从头训练',resume:'继续训练',debug:'快速调试'});
+    taskPicker();
+    if(!debug) model(resume);
+    if(resume && validModel && task && (!matches.includes(task) || badName(run||'') || run==='wandb_checkpoints' || !validPath(logRoot))){
+      error('path','续训需要 '+experiment(task)+'\\运行目录\\模型.pt，请核对任务和路径。');
+    }
+    check('trainHighest','只训练各地形当前已解锁的最高等级',true);
+    if(s.trainHighest){
+      if(stones) note('新训练从二桩开始，解锁后依次只练四桩、六桩。续训从检查点保存的上限开始。');
+      else if(task==='Flat'||task==='HighStep') note('该任务只有平地，开启后训练方式不变。');
+      else note('保持原地形分配。解锁后各环境从下一回合升档，失败不降档。');
+    }
+    const defaultEnvs=task==='TireArray'?'32':'512';
+    const envs=num(debug?'debugEnvs':'envs','并行环境数',{list:'envList',placeholder:debug?'':'默认 '+defaultEnvs,optional:!debug});
+    const iterations=num(debug?'debugIter':'iterations',resume?'追加训练轮数':'训练轮数');
+    const runName=runField(debug?'debugName':'runName','运行名称',debug);
+    const interval=debug?'':num('saveInterval','保存间隔（轮）',{optional:true,placeholder:'默认 100'});
+    const start=fields.length;
+    const seed=num('seed','随机种子',{optional:true,min:0,placeholder:'使用任务默认值',wide:true});
+    const rootDir=resume?logRoot:file('trainRoot','日志根目录','',logs);
+    check('video','训练录像');check('nan','NaN 检查');
+    more(start);
+    if(debug) note('调试会实际运行 PPO。默认 16 个环境、2 轮，每轮保存一次。');
+    if(resume && validModel) note('续训日志根目录为 '+logRoot);
+    if(!debug && !resume && path) note('从头训练不会加载当前路径中的权重。');
+    add(PL+'train '+id,debug?'--debug':'',s.trainHighest?'--hardness_final True':'',
+      rootDir?'--log-root '+quote(rootDir):'','--env.scene.num-envs '+(envs||defaultEnvs),'--agent.max-iterations '+iterations,
+      '--agent.run-name '+runName,interval?'--agent.save-interval '+interval:'',seed?'--agent.seed '+seed:'',
+      '--agent.logger tensorboard','--agent.upload-model False');
+    if(resume) add('--agent.resume True','--agent.load-run '+quote(pattern(run||'')),'--agent.load-checkpoint '+quote(pattern(name)));
+    add(s.video?'--video True':'',s.nan?'--enable-nan-guard True':'');
+    if(resume && validModel) boardLink();
+    else if(!errors.length) direct('复制训练曲线命令',board((rootDir||logs)+(task?'\\'+experiment(task):'')),'board');
+    if(resume && validModel){
+      if(task){
+        check('hardnessFinal','快捷回放只看最终难度（不影响续训）',true);
+        for(const count of ['1','4']) for(const viewer of ['native','viser']){
+          direct('复制 '+(viewer==='native'?'MuJoCo':'Viser')+' 回放 · '+count+' 个环境',playback(viewer,count,s.hardnessFinal).join(' '),'play');
+        }
+      }
+      link('迁移当前模型','transfer');
+    }else taskLink();
+  }
+  if(page==='play'){
+    segment('viewer','查看器',{native:'MuJoCo 原生',viser:'Viser 网页'});
+    choose('agent','策略来源',{trained:'已训练模型',zero:'零动作',random:'随机动作'});
+    if(s.agent==='trained') model();
+    taskPicker();
+    const envs=num('playEnvs','回放环境数',{list:'envList'});
+    choose('playDevice','计算设备',deviceOptions,false);
+    check('hardnessFinal','只回放最高难度'+(stones?'（比赛六桩，间隙 10 cm）':''),true);
+    if(s.hardnessFinal){
+      if(task==='Elevation') note('用 4 个环境可同时查看 12 cm 上下楼梯和 20° 上下坡。');
+      if(task==='Slope'||task==='Stairs') note('用 2 个环境可同时查看上行和下行。');
+      if(task==='Flat'||task==='HighStep') note('该任务只有平地，开启后场景保持不变。');
+    }
+    add(...playback(s.viewer,envs,s.hardnessFinal,s.agent));
+    add(device('playDevice'));
+    if(s.agent==='trained'){
+      check('record','录制回放视频',true);
+      if(s.record) add('--video True','--video-length '+num('frames','录像步数',{wide:true}));
+    }
+    for(const viewer of ['native','viser']){
+      for(const count of ['1','4']){
+        if(viewer===s.viewer && envs===count) continue;
+        link((viewer==='native'?'MuJoCo':'Viser')+' · '+count+' 个环境','play',{viewer,playEnvs:count});
+      }
+    }
+    if(validModel) boardLink();
+  }
+  if(page==='evaluate'){
+    segment('profile','评估环境',{nominal:'标准 · Nominal',robust:'鲁棒 · Robust'});
+    model();taskPicker();
+    const count=num('episodes','每个场景的回合数');
+    choose('evalDevice','计算设备',deviceOptions,false);
+    const report='artifacts\\'+(task?tasks[task][1]:'task')+'_'+s.profile+'.json';
+    const output=file('report','报告路径','.json',report)||report;
+    add(PL+'evaluate '+id,'--checkpoint-file '+quote(path),'--profile '+s.profile,'--episodes-per-case '+count,device('evalDevice'),'--output '+quote(output));
+    if(heights.includes(task)){
+      add('--forward-speed '+num('speed','前进速度（m/s）',{decimal:true,min:Number.MIN_VALUE}));
+      choose('wall','墙体编号',{'0':'0','1':'1','2':'2'},false);
+      check('targetWall','包含目标墙体',true);
+      add('--wall-index '+s.wall,!s.targetWall?'--no-include-target-wall':'');
+    }
+    if(stones || task==='Crawl') error('task','通用评估依赖 feet_slip，该任务未配置此项。请改用策略回放'+(stones?'或 Sim2Sim 轨迹记录。':'。'));
+    else note('同名 JSON 报告会被覆盖。比较多个模型时请分别指定文件名。');
+    link('切换到策略回放','play',{agent:'trained'});
+    link('使用 Sim2Sim 验证','sim',{simMode:'single'});
+    boardLink();
+  }
+  if(page==='transfer'){
+    model();
+    choose('transferTask','目标任务',taskOptions(targets));
+    const outputRun=runField('outputRun','迁移输出名称',true);
+    const dest=logs+'\\'+experiment(s.transferTask)+'\\'+s.outputRun.trim()+'\\model_0.pt';
+    add(PL+'transfer '+taskId(s.transferTask),'--checkpoint-file '+quote(path),'--output-run '+outputRun);
+    note('迁移只加载权重，重置优化器与轮次。输出目录必须不存在。');
+    if(!errors.length){
+      note('预计生成 '+dest);
+      link('迁移成功后，用 model_0.pt 续训','train',{trainMode:'resume',task:s.transferTask,path:dest});
+    }
+    link('复制检查点并重设轮次','tools',{tool:'copy'});
+    taskLink();
+  }
+  if(page==='board'){
+    choose('boardMode','日志范围',{auto:'模型所在的运行目录',task:'当前任务的全部运行',all:'全部训练任务',custom:'自定义日志目录'});
+    let dir=logs;
+    if(s.boardMode==='auto'){
+      model();dir=folder;
+      if(folder==='.' && !path.includes('\\')) error('path','请提供带有运行目录的路径。');
+    }else if(s.boardMode==='task'){
+      taskPicker();dir=expDir;
+    }else if(s.boardMode==='custom') dir=file('logDir','日志目录','',logs,false);
+    const port=num('port','本地端口',{max:65535,wide:true});
+    add(board(dir),'--port '+port);
+    if(!errors.length){
+      note('监听目录为 '+dir+'。按 Ctrl + C 停止服务。');
+      links.push({label:'在浏览器打开 localhost:'+port,url:'http://localhost:'+port+'/',symbol:'board'});
+    }
+    direct('复制全部训练曲线命令',board(logs),'copy');
+    link('查找最近的检查点','tools',{tool:'latest'});
+  }
+
+  if(page==='sim'){
+    const single=s.simMode==='single', multi=s.simMode==='multi', zero=s.simMode==='zero';
+    segment('simMode','策略模式',{single:'单模型',multi:'多策略切换',zero:'零动作检查'});
+    if(single) model(true,true);
+    if(multi) note(multiPolicyHelp);
+    else taskPicker();
+    const terrain=s.terrain==='auto'?(multi||stones?'course':'floor'):s.terrain;
+    choose('terrain','仿真场地',{auto:'自动 · '+(multi||stones?'比赛场地':'默认平地'),course:'比赛场地 · scene_terrain.xml',floor:'默认平地',file:'自定义地形 XML'});
+    const xml=terrain==='file'?file('scene','纯地形 MJCF','.xml',scene,false):terrain==='course'?scene:'';
+    if(stones && !multi && !xml) error('terrain','梅花桩需要含 stepping_stones 障碍的场地 XML。');
+    if(multi && !xml) note('平地缺少比赛场地出生点与桩体，无法完整切换梅花桩策略。',true);
+    if(!multi && task==='TireArray') note('现有比赛场地未同步训练用的弹性轮胎。这里仅验证策略接口。',true);
+    const seconds=zero?'5':s.headless?'20':'0';
+    const duration=num('duration','仿真时长（秒）',{decimal:true,min:0,optional:true,placeholder:seconds==='0'?'0 · 不限时':seconds})||seconds;
+    choose('delay','动作延迟',{'0':'0 步','1':'1 步','2':'2 步'},false);
+    check('headless','无窗口运行');
+    if(s.headless && +duration===0) error('duration','无窗口运行时，仿真时长必须大于零。');
+    if(!zero) check('velocity','指定初始速度');
+    add((single && /\.onnx$/i.test(path)?simPy:PY)+'.\\sim2sim_all_work\\sim2sim.py','--task '+(multi?taskId('Flat'):id),
+      single?'--checkpoint '+quote(path):multi?'--multi-policy':'--check-model',
+      sceneArg(xml),'--duration '+duration,s.headless?'--headless':'','--action-delay '+s.delay);
+    if(s.velocity && !zero){
+      const options={min:-Number.MAX_SAFE_INTEGER,decimal:true};
+      const velocities=[num('vx','前向（m/s）',options),num('vy','横向（m/s）',options),num('wz','偏航（rad/s）',options)];
+      add('--command '+velocities.join(' '));
+    }
+    if(stones || multi){
+      const csv=file('trace','梅花桩轨迹（可选）','.csv','填写未使用的 CSV 路径，父目录须存在');
+      if(csv) add('--stepping-trace '+quote(csv));
+    }
+    if(!s.headless) note('按 Esc 进入或退出 Sim2Sim 键盘控制。方向键调前后和左右速度，Q / E 转向，Z 归零，R 重置，P 暂停。J 触发可用的 V22 高墙策略，空格触发可用的旧平台跳跃策略。');
+    if(single && validModel) link('将当前模型导出为 ONNX','export');
+    if(single && s.sourcePt) link('切回导出前的检查点','sim',{path:s.sourcePt,sourcePt:''});
+    link('比赛场地多策略回放','sim',{simMode:'multi',terrain:'course',headless:false,duration:'0',velocity:false,trace:''});
+    link('回放新版梅花桩 · model_52297.pt','sim',{simMode:'single',task:'SteppingStones',path:steppingPolicy,sourcePt:'',terrain:'course',headless:false,duration:'0',velocity:false,delay:'0',trace:''});
+    link('5 秒无窗口零动作检查','sim',{simMode:'zero',duration:'5',headless:true,terrain:'auto',delay:'0',trace:''});
+    link('进入 S2 赛程','route');
+  }
+  if(page==='export'){
+    model();taskPicker();
+    const sameFile=path.replace(/\.pth?$/i,'.onnx');
+    const output=file('onnx','输出路径（可选）','.onnx',validModel?sameFile:'默认在模型旁生成同名 .onnx')||sameFile;
+    add(simPy+'.\\sim2sim_all_work\\export_onnx.py','--task '+id,'--checkpoint '+quote(path),'--output '+quote(output));
+    note('导出脚本会对比零输入、随机输入和批量输入。验证通过后会替换同名 ONNX 文件。',true);
+    if(stones) note('需要带有自由步态标记的 105 维梅花桩策略。');
+    if(!errors.length) link('导出成功后，用 ONNX 做 Sim2Sim','sim',{simMode:'single',task,path:output,sourcePt:path});
+    link('核对模型 SHA256','tools',{tool:'hash'});
+    link('回放原始模型','play',{agent:'trained'});
+  }
+  if(page==='route'){
+    segment('s2Mode','赛程模式',{s2:'自动赛程',manual:'手动多策略',flow:'流程检查'});
+    const entry=PY+'.\\sim2sim_all_work\\';
+    if(s.s2Mode==='flow'){
+      const limit=num('deadline','检查时限（秒）',{decimal:true,min:Number.MIN_VALUE,wide:true});
+      const trace=file('s2Trace','事件轨迹（可选）','.csv','例如 artifacts\\s2_events.csv');
+      add(entry+'s2_flow_check.py','--deadline '+limit,trace?'--trace '+quote(trace):'');
+      note('此脚本使用模拟观测检查状态机。不会加载策略或启动物理引擎。已有同名 CSV 会被覆盖。');
+    }else{
+      const manual=s.s2Mode==='manual';
+      const duration=num('s2Time','时长（秒）',{decimal:true,min:manual?0:Number.MIN_VALUE,max:manual?Number.MAX_SAFE_INTEGER:180,wide:manual});
+      const timeout=manual?'':num('phase','单阶段超时（秒）',{decimal:true,min:Number.MIN_VALUE});
+      const defaultXml='.\\sim2sim_all_work\\terrain\\scene_terrain.xml';
+      const xml=file('s2Scene','赛程场地','.xml',defaultXml)||defaultXml;
+      add(entry+'sim2sim.py',manual?'--manual --multi-policy --task PointLeg-Flat-v0':'--s2',sceneArg(xml),'--duration '+duration);
+      if(!manual){
+        const dir=file('policyDir','策略目录','','.\\sim2sim_all_work\\policy\\optical_policy');
+        check('s2Headless','无窗口运行',true);
+        add('--phase-timeout '+timeout,dir?'--policy-dir '+quote(dir):'',s.s2Headless?'--headless':'');
+        note('时长最多 180 秒。'+(s.s2Headless?'在终端':'在 MuJoCo 窗口')+'按 Enter 开始。未训练的赛段可能阻止任务继续。');
+      }else note(multiPolicyHelp);
+    }
+    link('检查 S2 状态机流程','route',{s2Mode:'flow'});
+    link('查看 S2 单元测试命令','check',{diagnostic:'s2tests'});
+    link('返回常规 Sim2Sim','sim');
+  }
+  if(page==='check'){
+    choose('diagnostic','检查项目',checkItems);
+    const which=s.diagnostic;
+    const checks={
+      list:PL+'list',
+      versions:PY+'-c '+quote("from importlib.metadata import version; print({p: version(p) for p in ('pointleg', 'mjlab', 'torch', 'mujoco', 'rsl-rl-lib')})"),
+      gpu:PY+'-c '+quote('import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available(), torch.cuda.device_count())'),
+      sync:'uv sync --locked',
+      tests:PY+'-m unittest tests.test_suites -v',
+      stone:PY+'-m unittest -q pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait pointleg.tests.test_stepping_swing_speed pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_leg_follow pointleg.tests.test_stepping_low_clearance pointleg.tests.test_stepping_stones.SteppingStoneLogicTests.test_partial_reset_only_clears_selected_exit_holds',
+      s2tests:PY+'-m unittest discover -s .\\sim2sim_all_work -p '+quote('test_s2*.py')+' -v'
+    };
+    if(Object.hasOwn(checks,which)) add(checks[which]);
+    if(which==='sync') note('此命令会根据 uv.lock 同步当前 .venv，可能下载依赖并移除未锁定的包。日常运行可直接使用已有环境。',true);
+    if(which==='list') note('同时列出启用任务与占位任务。Bridge 当前未启用。');
+    if(which==='trainHelp' || which==='playHelp'){
+      taskPicker();add(PL+(which==='trainHelp'?'train ':'play ')+id+' --help');
+    }
+    if(which==='stone') note('检查当前 60 项奖励、105 / 381 / 12 接口及六桩终点、摆腿速度、起步、跟步和净空逻辑。使用 CPU 单元测试，不启动物理回放。');
+    if(['high','elevation','pose','ppo'].includes(which)){
+      if(which!=='pose') choose('checkDevice','计算设备',{'cuda:0':'GPU · cuda:0',cpu:'CPU'});
+      if(which==='pose'||which==='ppo'){
+        taskPicker();
+        add((which==='ppo'?simPy:PY)+'-m sim2sim_all_work.check_training','--task '+id,which==='pose'?'--pose-only':device('checkDevice'));
+        if(stones) error('task','该检查脚本只构建平地。请到 Sim2Sim 选择带桩场地。');
+      }else{
+        const steps=num('steps','检查步数',{wide:true,optional:true,placeholder:{high:'96',elevation:'16'}[which]});
+        const script={high:'high_step',elevation:'elevation'}[which];
+        add(PY+'.\\tools\\check_'+script+'.py',device('checkDevice'),steps?'--steps '+steps:'');
+        if(which==='high'){
+          check('loadHigh','载入高抬腿检查点',true);
+          if(s.loadHigh){model();add('--checkpoint-file '+quote(path));}
+        }
+        if(which==='elevation'){
+          choose('checkTask','目标任务',taskOptions(['Elevation']));
+          check('viser','同时初始化 Viser 界面',true);
+          add('--task '+taskId(s.checkTask),s.viser?'--viser-gui':'');
+        }
+      }
+    }
+    if(['high','elevation','pose','ppo','tests'].includes(which)) note(which==='ppo'?'执行会运行短程 PPO、检查点恢复、ONNX 导出和 CPU 回放。':'执行后可能启动物理仿真。',true);
+    link('固定六桩回放','play',{task:'SteppingStones',hardnessFinal:true,agent:'trained'});
+    link('检查 CUDA 可用性','check',{diagnostic:'gpu'});
+    taskLink();
+  }
+
+  if(page==='tools'){
+    const t=s.tool, archived=Object.hasOwn(legacyItems,t);
+    choose('tool','选择工具',{...toolItems,...Object.fromEntries(Object.entries(legacyItems).map(([k,v])=>[k,'历史轮腿 · '+v]))});
+    const nav='.\\tools\\nav_tools\\';
+    const mapPy=withDeps('tools\\nav_tools')+nav;
+    if(t==='copy'){
+      model();
+      const dest=file('dest','副本路径','.pt','填写新的 .pt 文件路径',false);
+      const iter=num('counter','副本轮次',{wide:true,min:0});
+      check('resetSteps','重置环境累计步数',true);
+      if(path && sameFile(path,dest)) error('dest','副本路径必须与源文件不同。');
+      add(PY+'.\\tools\\copy_checkpoint_iteration.py',quote(path),quote(dest),'--iteration '+iter,s.resetSteps?'--reset-env-step-counter':'');
+      note('目标文件必须不存在。保留优化器等训练状态，跨任务请使用权重迁移。');
+      link('迁移到其他任务','transfer');
+    }
+    if(t==='hash'){
+      const source=file('path','模型或文件路径','','粘贴文件路径',false);
+      add('Get-FileHash -LiteralPath '+quote(source),'-Algorithm SHA256');
+    }
+    if(t==='latest'){
+      const dir=file('logDir','搜索目录','',logs)||logs;
+      const count=num('top','显示数量',{wide:true});
+      add('Get-ChildItem -LiteralPath '+quote(dir)+' -Recurse -File -Filter *.pt | Sort-Object LastWriteTime -Descending | Select-Object -First '+count+' -ExpandProperty FullName');
+      note('按最近修改时间列出完整路径，复制其中一行即可用于续训或回放。');
+      link('继续训练','train',{trainMode:'resume'});
+    }
+    if(t==='map') add(mapPy+'nav_map_viewer.py');
+    if(t==='odin'){
+      add(mapPy+'annotate_odin1_relocalization_frame.py');
+      note('图片写至 tools\\nav_tools\\odin1_relocalization_frame.png，同名文件会被替换。');
+    }
+    if(t==='avoid'){
+      choose('pcdMap','地图文件',{'1hao.pcd':'1hao.pcd','2hao.pcd':'2hao.pcd'});
+      add(mapPy+'avoid_region_tool.py','--pcd '+quote(s.pcdMap));
+    }
+    if(t==='safety'||t==='optimize'||t==='routeCheck'||t==='experiments'){
+      if(!archived) note('路线检查和优化沿用轮腿底盘的默认轮廓，请核对实际机器人尺寸。');
+      const route=file('points','航点文件','.json',points)||points;
+      const script={safety:PY+nav+'route_safety_check.py',optimize:PY+nav+'route_candidate_optimizer.py',
+        routeCheck:simPy+'.\\sim2sim_all_work\\nav_route_sim2sim_check.py',experiments:simPy+nav+'run_route_experiments.py'}[t];
+      add(script,'--points '+quote(route));
+      if(archived){
+        const policy=file('wheelPolicy','轮腿策略路径','.onnx','选择配套的轮腿 ONNX',false);
+        add('--onnx '+quote(policy),t==='experiments'?'--quick':'');
+      }
+    }
+    if(t==='mirror'){
+      segment('axis','镜像方向',{x:'镜像 X 坐标',y:'镜像 Y 坐标'});
+      add(PY+nav+'mirror_nav_xml_points.py','--mirror-axis '+s.axis);
+      note('使用 1hao.xml 和默认航点，输出带 _mirror 后缀的文件。同名结果会被覆盖。');
+    }
+    if(['sample','transform','origin'].includes(t)){
+      const src=file('pcd','源点云（绝对路径）','.pcd','输入 ASCII PCD 路径',false,true);
+      const dest=file('pcdOut','输出点云（绝对路径）','.pcd','填写新的 PCD 路径',false,true);
+      if(dest.split('\\').includes('..') || src.split('\\').includes('..')) error('pcdOut','请展开上级目录，填写完整的输入和输出路径。');
+      if(src && sameFile(src,dest)) error('pcdOut','请选择不同的输出文件。');
+      const script={sample:'downsample_ascii_pcd',transform:'pcd_transform_tool',origin:'transform_pcd_xy'}[t];
+      add(PY+nav+script+'.py',quote(src),(t==='sample'?'':'--output ')+quote(dest));
+      if(t!=='sample'){
+        const opt={min:-Number.MAX_SAFE_INTEGER,decimal:true};
+        const prefix=t==='origin'?'--origin-':'--d';
+        add(prefix+'x '+num('x','X（m）',opt),prefix+'y '+num('y','Y（m）',opt),'--yaw-deg '+num('yaw','旋转角（°）',{...opt,wide:true}));
+      }
+      note('同名结果可能被覆盖。请使用一个新的输出文件。',true);
+    }
+    if(archived){
+      note('历史 16 自由度轮腿工具。当前 mjcf 目录只见 wheelleg.xml.bak，部分入口缺少模型或依赖。请单独核对配套资源，勿混用点足权重。',true);
+      const commands={
+        nav:'nav_sim2sim.py',manual:'main.py',legacy:'legacy_sim2sim.py',
+        sweep:'ik_compensation_sweep.py --top 12',slalom:'ik_slalom_sim2sim.py'
+      };
+      if(commands[t]) add(simPy+'.\\sim2sim_all_work\\'+commands[t]);
+      if(t==='slalom'){
+        choose('ik','测试模式',{slalom:'绕桩',forward:'直行',yaw:'转向',arc:'弧线',waypoint:'航点',all:'全部'});
+        add('--test '+s.ik);
+      }
+      const posture={posture:'posture_tool.py',opt:'posture_optimizer.py --analyze',static:'static_posture_optimizer.py --quick',
+        friendly:'rl_friendly_opt.py',diff:'ik_diff_sweep.py --quick',mpc:'run.py'};
+      if(posture[t]) add(PY+'.\\mujoco_sim\\'+posture[t]);
+    }
+    link('查找最近的检查点','tools',{tool:'latest'});
+    link('查看环境与依赖版本','check',{diagnostic:'versions'});
+  }
+  if(validPath(root,true)) direct('复制切换项目目录命令',directoryCommand(root),'folder');
+  else links.push({label:'设置项目根目录',symbol:'folder',settings:true});
+  return {fields:fields.join(''),keys,parts,errors,links,task};
+}
+</script>
+<script>
+'use strict';
+
+// 所有交互都在当前浏览器中完成。
+const storageKey='pointleg.workbench.v1';
+let prefs={root:'',multi:true,withRoot:false,dark:false,favorites:[],recent:[]};
+try{
+  const saved=JSON.parse(localStorage.getItem(storageKey));
+  if(saved && Array.isArray(saved.favorites) && Array.isArray(saved.recent)) Object.assign(prefs,saved);
+}catch{}
+let state={...defaults},page,current,command='',tab='favorites',toastTimer;
+const project=()=>prefs.root||projectFolder();
+function toast(message){
+  clearTimeout(toastTimer);
+  $('toast').textContent=message;
+  $('toast').hidden=false;
+  toastTimer=setTimeout(()=>$('toast').hidden=true,2800);
+}
+function persist(){
+  try{localStorage.setItem(storageKey,JSON.stringify(prefs));}
+  catch{toast('本地存储不可用，设置只在本次打开期间生效。');}
+}
+function theme(){
+  document.documentElement.dataset.theme=prefs.dark?'dark':'light';
+  $('theme').innerHTML=icon(prefs.dark?'sun':'moon');
+}
+function menu(open){
+  document.body.classList.toggle('open',open);
+  $('menu').setAttribute('aria-expanded',open);
+}
+function dialog(title,body){
+  $('modal').innerHTML='<div class="heading"><h2 id="modalTitle">'+title+'</h2><button class="icon" id="close" aria-label="关闭">'+icon('close')+'</button></div>'+body;
+  $('close').onclick=()=>$('modal').close();
+  $('modal').showModal();
+}
+function settings(){
+  dialog('项目根目录','<label for="rootInput" class="label">rc_mjlab 所在位置</label><input type="text" id="rootInput" spellcheck="false" value="'+esc(project())+'">'+
+    '<p class="hint">从 tools 目录打开本页会自动识别。清空并保存可恢复自动识别。</p><div id="rootError"></div>'+
+    '<button class="primary" id="applyRoot">保存目录</button>');
+  $('applyRoot').onclick=()=>{
+    const dir=clean($('rootInput').value);
+    if(dir && !validPath(dir,true)){
+      $('rootError').innerHTML=notice('请填写完整的 Windows 项目目录。',true);
+      return;
+    }
+    prefs.root=dir;persist();$('modal').close();render();
+  };
+}
+function showHelp(){
+  dialog('使用帮助','<p>在左侧选择操作。可用 Windows 的“复制文件地址”粘贴模型路径，也可以输入相对项目根目录的路径。任务和模型在各页共享。</p>'+
+    '<p>复制命令后在 rc_mjlab 目录的 Windows PowerShell 中执行。勾选“包含 cd”可在命令前加上目录切换。下载的 .ps1 脚本始终包含已设置的项目目录。</p>'+
+    '<p>页面不会启动命令，也无法验证模型、依赖或文件是否存在。带 --with-requirements 的命令可能需要下载额外依赖。</p>'+
+    '<p>收藏和最近 20 条复制记录保存在当前浏览器，包含路径，可在收藏与历史页删除。浏览器禁用存储时仅在本页有效。</p>'+
+    '<p><kbd>Ctrl K</kbd> 搜索页面或命令　<kbd>Ctrl Enter</kbd> 复制命令</p>');
+}
+function navigate(to,patch={}){
+  const same=page===to;
+  Object.assign(state,patch);
+  menu(false);
+  if(location.hash!=='#'+to) location.hash=to;
+  else{render();if(!same)window.scrollTo(0,0);}
+}
+function route(){
+  const hash=location.hash.slice(1);
+  page=Object.hasOwn(pages,hash)?hash:'train';
+  if(state.sourcePt && ['train','play','evaluate','transfer','board','export'].includes(page)){
+    state.path=state.sourcePt;
+    state.sourcePt='';
+  }
+  document.title=pages[page][0]+' · PointLeg 命令工作台';
+  document.querySelectorAll('.navlink').forEach(a=>{
+    if(a.hash==='#'+page) a.setAttribute('aria-current','page');
+    else a.removeAttribute('aria-current');
+  });
+  $('fields').replaceChildren();
+  $('title').textContent=pages[page][0];
+  $('intro').textContent=pages[page][1];
+  $('editor').hidden=page==='history';
+  $('library').hidden=page!=='history';
+  render();
+  window.scrollTo(0,0);
+}
+function colorize(text){
+  const tokens=/'(?:[^']|'')*'|(?<!\S)--?[\w.-]+|\b(?:uv|pointleg|python|tensorboard|Get-FileHash|Get-ChildItem|Set-Location|Sort-Object|Select-Object)\b|\b(?:True|False|\d+(?:\.\d+)?)\b/g;
+  let end=0, html='';
+  for(const m of text.matchAll(tokens)){
+    const token=m[0];
+    const cls=token.startsWith("'")?'lit':token.startsWith('-')?'opt':/^(True|False|\d)/.test(token)?'val':'exe';
+    html+=esc(text.slice(end,m.index))+'<span class="'+cls+'">'+esc(token)+'</span>';
+    end=m.index+token.length;
+  }
+  return html+esc(text.slice(end));
+}
+function toolRow(item,attr){
+  const contents=icon(item.symbol)+'<span>'+esc(item.label)+'</span>'+icon(item.command?'copy':'next');
+  return item.url?'<a class="toolrow" href="'+item.url+'" target="_blank" rel="noopener">'+contents+'</a>':
+    '<button class="toolrow" '+attr+' title="'+esc(item.command||item.label)+'">'+contents+'</button>';
+}
+function refreshStar(){
+  const saved=prefs.favorites.some(rec=>rec.command===command);
+  $('star').setAttribute('aria-pressed',saved);
+  $('star').title=saved?'取消收藏':'收藏配置';
+  $('star').setAttribute('aria-label',$('star').title);
+}
+function render(updateForm=true){
+  const root=project();
+  const caption=root.replace(/\\$/,'').split('\\').pop()||'设置项目目录';
+  $('directory').innerHTML=icon('folder')+'<span>'+esc(caption)+'</span>'+icon('down');
+  $('directory').title=root||'设置项目目录';
+  if(page==='history'){
+    renderLibrary();
+    $('tip').innerHTML=icon('info')+'仅在此浏览器本地保存。清除浏览器数据可能会删除这些记录。';
+    return;
+  }
+  current=build(page,state,root);
+  const {fields,errors,parts,links}=current;
+  if(prefs.withRoot && !validPath(root,true)) errors.push({key:'directory',message:'请先点击顶部文件夹设置项目根目录。'});
+  if(updateForm){
+    const opened=$('fields').querySelector('details[open]');
+    $('fields').innerHTML=fields;
+    if(opened && $('fields').querySelector('details')) $('fields').querySelector('details').open=true;
+  }
+  $('fields').querySelectorAll('[aria-invalid]').forEach(el=>el.removeAttribute('aria-invalid'));
+  for(const err of errors) $(err.key)?.setAttribute('aria-invalid','true');
+  $('formtitle').innerHTML=icon('adjust')+pages[page][2];
+  const missing=errors.length && errors[0].key==='path' && !state.path.trim();
+  $('message').hidden=!errors.length || missing;
+  $('message').innerHTML=errors.length&&!missing?notice(errors[0].message,true):'';
+  if(missing) $('path')?.removeAttribute('aria-invalid');
+  command=errors.length?'':formatCommand(parts,prefs.withRoot?root:'',prefs.multi);
+  $('preview').innerHTML=command?colorize(command):'<span class="wait">'+esc(missing?errors[0].message:'请检查标记的参数，修正后可复制命令。')+'</span>';
+  $('format').innerHTML=icon('wrap')+(prefs.multi?'多行':'单行');
+  $('format').title=prefs.multi?'切换到单行命令':'切换到 PowerShell 多行命令';
+  $('withRoot').checked=prefs.withRoot;
+  for(const key of ['copy','star','save']) $(key).disabled=!command;
+  refreshStar();
+  $('quick').innerHTML=links.map((item,i)=>toolRow(item,'data-action="'+i+'"')).join('');
+  $('tip').innerHTML=icon('info')+(command.includes('--with-requirements')?'此命令按需加载额外依赖，首次执行可能需要联网。':
+    '在项目目录中使用 PowerShell 执行。页面仅生成命令，不检查本地文件或模型兼容性。');
+}
+function update(key,value,rerender=true){
+  if(!Object.hasOwn(defaults,key)) return;
+  state[key]=value;
+  if(key==='path'){
+    state.sourcePt='';
+    const {matches}=modelInfo(state);
+    if(matches.length && !matches.includes(state.task)) state.task='auto';
+    if(value.trim() && page==='train' && state.trainMode==='new') state.trainMode='resume';
+  }
+  if(key==='diagnostic') state.steps='';
+  if(key==='playEnvs' || key==='outputRun' || key==='onnx' || key==='trainRoot' || key==='path') rerender=true;
+  const el=$(key);
+  const active=el && document.activeElement===el;
+  const selection=active && el.type==='text'?[el.selectionStart,el.selectionEnd]:null;
+  render(rerender);
+  const next=$(key);
+  if(rerender && active && next){
+    next.focus({preventScroll:true});
+    if(selection) next.setSelectionRange(...selection);
+  }
+}
+function resetPage(){
+  const params={
+    train:'trainMode envs iterations runName saveInterval seed trainRoot nan video trainHighest debugEnvs debugIter debugName hardnessFinal',
+    play:'viewer playEnvs playDevice agent hardnessFinal record frames',
+    evaluate:'profile episodes report evalDevice speed wall targetWall finalOnly',
+    transfer:'transferTask outputRun',board:'boardMode logDir port',
+    sim:'simMode headless duration delay terrain scene velocity vx vy wz trace',
+    export:'onnx',route:'s2Mode s2Time phase s2Scene policyDir s2Trace deadline s2Headless',
+    check:'diagnostic checkDevice checkTask viser loadHigh steps',tools:'tool dest counter resetSteps points pcd pcdOut x y yaw axis top ik wheelPolicy pcdMap'
+  };
+  for(const key of params[page].split(' ')) state[key]=defaults[key];
+  render();toast('本页参数已重置，保留共享任务与模型。');
+}
+function snapshot(){
+  const kind=page==='check'?checkItems[state.diagnostic]:page==='tools'?(toolItems[state.tool]||legacyItems[state.tool]):'';
+  const task=current.keys.includes('task') && current.task?tasks[current.task][0]:'';
+  const title=pages[page][0]+(kind?' · '+kind:task?' · '+task:'');
+  const params=Object.fromEntries(current.keys.map(key=>[key,state[key]]));
+  if('path' in params) params.sourcePt=state.sourcePt;
+  if(params.task==='auto' && !('path' in params)) params.task=current.task;
+  return {page,params,title,command,multi:prefs.multi,withRoot:prefs.withRoot};
+}
+async function copyText(text,record){
+  if(!text) return;
+  let copied=false;
+  try{await navigator.clipboard.writeText(text);copied=true;}catch{}
+  if(!copied){
+    const area=document.createElement('textarea');
+    area.style.cssText='position:fixed;left:0;top:0;opacity:0';
+    area.value=text;document.body.append(area);area.select();
+    try{copied=document.execCommand('copy');}catch{}
+    area.remove();
+  }
+  if(!copied){
+    dialog('请按 Ctrl + C 手动复制','<pre id="manual" tabindex="0">'+esc(text)+'</pre>');
+    const range=document.createRange();range.selectNodeContents($('manual'));
+    getSelection().removeAllRanges();getSelection().addRange(range);
+    return;
+  }
+  toast('命令已复制');
+  prefs.recent=[record,...prefs.recent.filter(x=>x.command!==text)].slice(0,20);
+  persist();
+  if(page==='history') renderLibrary();
+}
+function download(){
+  if(!command) return;
+  const text=formatCommand(current.parts,project(),prefs.multi).replaceAll('\n','\r\n');
+  const url=URL.createObjectURL(new Blob(['\uFEFF'+text+'\r\n'],{type:'text/plain;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download='pointleg-'+page+'.ps1';
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),3000);
+}
+
+function renderLibrary(){
+  const records=prefs[tab];
+  $('library').innerHTML='<div class="between heading"><div class="seg">'+
+    [['favorites','收藏'],['recent','复制历史']].map(([key,label])=>'<button data-tab="'+key+'" aria-pressed="'+(tab===key)+'">'+label+' '+prefs[key].length+'</button>').join('')+
+    '</div>'+(tab==='recent'&&records.length?'<button class="link" id="clearRecent">清空历史</button>':'')+'</div>'+
+    (records.length?records.map((rec,i)=>'<article class="record"><div class="between"><strong>'+esc(rec.title)+'</strong><div class="row">'+
+      (rec.page?'<button data-restore="'+i+'">载入参数</button>':'')+
+      '<button data-copy="'+i+'">'+icon('copy')+'复制</button><button data-remove="'+i+'" aria-label="移除">'+icon('close')+'</button></div></div><pre>'+
+      esc(rec.command)+'</pre></article>').join(''):'<p class="empty">'+(tab==='favorites'?'点击命令预览区的星标，在这里保存常用配置。':'已复制的命令会显示在这里。')+'</p>');
+}
+$('library').onclick=e=>{
+  const button=e.target.closest('button');
+  if(!button) return;
+  const data=button.dataset;
+  if(data.tab){tab=data.tab;renderLibrary();return;}
+  const records=prefs[tab];
+  if(button.id==='clearRecent'){
+    if(!confirm('清空本机的复制历史？收藏会保留。')) return;
+    prefs.recent=[];
+  }else if(data.remove!==undefined) records.splice(+data.remove,1);
+  else if(data.copy!==undefined){
+    const rec=records[data.copy];
+    copyText(rec.command,rec);return;
+  }else if(data.restore!==undefined){
+    const rec=records[data.restore];
+    prefs.multi=rec.multi;prefs.withRoot=rec.withRoot;
+    if(rec.page==='play') state.hardnessFinal=rec.params.six??false;
+    if(rec.page==='train'){
+      state.trainHighest=['progress','six'].includes(rec.params.course);
+      state.hardnessFinal=rec.params.course==='six';
+    }
+    navigate(rec.page,rec.params);return;
+  }
+  persist();renderLibrary();
+};
+function search(){
+  const index=Object.entries(pages).map(([to,[label,intro,,tags]])=>({label,tags:intro+' '+tags,to,symbol:to}));
+  for(const [to,key,items] of [['check','diagnostic',checkItems],['tools','tool',toolItems],['tools','tool',legacyItems]]){
+    for(const [value,label] of Object.entries(items)){
+      index.push({label:(items===legacyItems?'历史轮腿 · ':'')+label,tags:value,to,patch:{[key]:value},symbol:to});
+    }
+  }
+  for(const [task,[label,slug]] of Object.entries(tasks)){
+    index.push({label:label+' · '+taskId(task),tags:slug,to:'train',patch:{task},symbol:'train'});
+  }
+  dialog('搜索命令','<input id="query" type="search" autocomplete="off" placeholder="搜索功能、命令或训练任务" aria-label="输入关键词"><div id="matches"></div>');
+  const input=$('query');
+  function filter(){
+    const q=input.value.trim().toLowerCase();
+    $('matches').innerHTML=index.map((item,i)=>(item.label+' '+item.tags+' '+item.to).toLowerCase().includes(q)?
+      toolRow(item,'data-index="'+i+'"'):'').join('')||'<p>未找到匹配项</p>';
+  }
+  $('matches').onclick=e=>{
+    const item=index[e.target.closest('button')?.dataset.index];
+    if(item){$('modal').close();navigate(item.to,item.patch);}
+  };
+  input.onkeydown=e=>{if(e.key==='Enter') $('matches').querySelector('button')?.click();};
+  input.oninput=filter;filter();input.focus();
+}
+$('fields').addEventListener('input',e=>{
+  const el=e.target;
+  if(el.type==='text' && !e.isComposing) update(el.id,el.value,false);
+});
+$('fields').addEventListener('compositionend',e=>update(e.target.id,e.target.value,false));
+$('fields').addEventListener('change',e=>{
+  const el=e.target;
+  if(el.type==='checkbox') update(el.id,el.checked);
+  else if(el.tagName==='SELECT') update(el.id,el.value);
+});
+$('fields').onclick=e=>{
+  const btn=e.target.closest('button');
+  if(!btn) return;
+  if(btn.id==='clearPath'){
+    state.task='auto';update('path','');$('path')?.focus();
+  }else if(btn.dataset.key){
+    update(btn.dataset.key,btn.dataset.value);
+    $('fields').querySelector('[data-key="'+btn.dataset.key+'"][aria-pressed=true]')?.focus({preventScroll:true});
+  }
+};
+$('quick').onclick=e=>{
+  const item=current.links[e.target.closest('button')?.dataset.action];
+  if(!item) return;
+  if(item.settings) settings();
+  else if(item.command){
+    const text=prefs.withRoot && validPath(project(),true) && item.symbol!=='folder'?directoryCommand(project())+'\n'+item.command:item.command;
+    copyText(text,{title:item.label,command:text});
+  }else navigate(item.to,item.patch);
+};
+$('reset').onclick=resetPage;
+$('copy').onclick=()=>copyText(command,snapshot());
+$('star').onclick=()=>{
+  const i=prefs.favorites.findIndex(rec=>rec.command===command);
+  if(i<0) prefs.favorites.unshift(snapshot());else prefs.favorites.splice(i,1);
+  toast(i<0?'已收藏命令和配置':'已取消收藏');persist();refreshStar();
+};
+$('format').onclick=()=>{prefs.multi=!prefs.multi;persist();render(false);};
+$('withRoot').onchange=e=>{prefs.withRoot=e.target.checked;persist();render(false);};
+$('save').onclick=download;
+$('directory').onclick=settings;
+$('theme').onclick=()=>{prefs.dark=!prefs.dark;persist();theme();};
+$('menu').onclick=()=>menu(true);
+$('shade').onclick=$('rail').onclick=()=>menu(false);
+$('help').onclick=showHelp;
+$('search').onclick=search;
+$('modal').onclick=e=>{
+  if(e.target!==$('modal')) return;
+  const r=$('modal').getBoundingClientRect();
+  if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) $('modal').close();
+};
+window.addEventListener('keydown',e=>{
+  if($('modal').open || e.isComposing) return;
+  if(e.key==='Escape') menu(false);
+  if(e.ctrlKey && e.key.toLowerCase()==='k'){e.preventDefault();search();}
+  if(e.ctrlKey && e.key==='Enter' && page!=='history'){e.preventDefault();$('copy').click();}
+});
+window.addEventListener('hashchange',route);
+$('nav').innerHTML=Object.entries(groups).map(([group,items])=>'<div class="group">'+group+'</div>'+
+  items.map(key=>'<a class="navlink" href="#'+key+'">'+icon(key)+pages[key][0]+'</a>').join('')).join('');
+document.querySelectorAll('[data-icon]').forEach(el=>el.insertAdjacentHTML('afterbegin',icon(el.dataset.icon)));
+document.body.insertAdjacentHTML('beforeend','<datalist id="envList">'+Array.from({length:17},(_,n)=>'<option value="'+2**n+'">').join('')+'</datalist>');
+$('landscape').innerHTML=Array.from({length:16},(_,n)=>{
+  const y=83+n*4;
+  return '<path d="M0 '+(y-24)+' C110 '+(y-69+n*3)+' 168 '+(y+32)+' 264 '+(y+14)+' S400 '+(y+38-n*3)+' 510 '+(y-47+n*2)+'"/>';
+}).join('');
+theme();route();
 </script>
 </body>
 </html>

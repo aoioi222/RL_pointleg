@@ -10,6 +10,7 @@ before either the default RSL-RL runner or the optional HIM runner can start.
 """
 
 import os
+import math
 from pathlib import Path
 
 import mujoco
@@ -57,6 +58,7 @@ FOOT_SITE_NAMES = tuple(f"{leg}_foot_site" for leg in LEG_NAMES)
 STANDING_BASE_HEIGHT = 0.42
 CRAWL_BASE_HEIGHT = 0.20
 CRAWL_KNEE_ANGLE = -2.50
+STEPPING_HIP_PITCH_LIMIT_RAD = math.pi / 2
 
 
 def get_spec() -> mujoco.MjSpec:
@@ -90,6 +92,16 @@ def get_spec() -> mujoco.MjSpec:
     # XML 站立关键帧仅供独立查看，训练姿态由各任务的 init_state 生成。
     for keyframe in list(spec.keys):
         spec.delete(keyframe)
+    return spec
+
+
+def get_stepping_stones_spec() -> mujoco.MjSpec:
+    """Restrict stepping-stone thigh pitch to ninety degrees about its vertical zero."""
+    spec = get_spec()
+    for leg in LEG_NAMES:
+        joint = spec.joint(f"{leg}_hip_pitch_joint")
+        joint.limited = mujoco.mjtLimited.mjLIMITED_TRUE
+        joint.range = [-STEPPING_HIP_PITCH_LIMIT_RAD, STEPPING_HIP_PITCH_LIMIT_RAD]
     return spec
 
 
@@ -157,7 +169,7 @@ def get_robot_cfg() -> EntityCfg:
 # 用于 PointLeg-Crawl-v0，机身初始高度为 0.20m。
 # 髋俯仰和膝角形成低姿构型，默认关节角保持在软限位内。
 #   - 髋外展 ±0.4 让左右腿向外张开，增大支撑面防止侧翻
-# 左右符号相反（左正右负）是因为两侧关节轴向镜像，同号反而会让两腿朝同一边倒。
+# 四条髋展轴都沿机身 +X；左正右负分别向外，同号会让两侧向同一横向偏转。
 def get_robot_crawl_cfg() -> EntityCfg:
     """Return the low-body configuration used by the crawl task."""
     crawl_init_state = EntityCfg.InitialStateCfg(

@@ -2,58 +2,23 @@
 
 Usage:
     python -m pointleg.run list
-    python -m pointleg.run train PointLeg-Rough-v0
-    python -m pointleg.run play PointLeg-Rough-v0 --checkpoint MODEL
+    python -m pointleg.run train PointLeg-Rough-v0 --hardness_final True
+    python -m pointleg.run play PointLeg-Rough-v0 --checkpoint-file MODEL --hardness_final True
     python -m pointleg.run evaluate PointLeg-Rough-v0 --checkpoint-file MODEL
 
 Set POINTLEG_XML before launch when the completed XML lives outside mjcf.
 """
-
 from __future__ import annotations
 
 import runpy
 import sys
 
 
-COMPETITION_TRAINING_FLAGS = ("--competition-six", "--competition-six-curriculum")
-
-
-def _run_training_with_presets(
-    task_id: str, arguments: list[str], *, debug: bool = False, competition_flag: str | None = None,
-) -> None:
-    """Apply training presets before parsing the native overrides."""
-    import mjlab
-    import tyro
-
-    from mjlab.scripts.train import TrainConfig, launch_training
-
-    defaults = TrainConfig.from_task(task_id)
-    program = f"pointleg train {task_id}"
-    if debug:
-        from pointleg.config.debug import configure_debug_training
-
-        configure_debug_training(defaults.env, defaults.agent)
-        program += " --debug"
-    if competition_flag is not None:
-        from pointleg.config.stepping_stones import configure_competition_six
-
-        configure_competition_six(defaults.env, gap_curriculum=competition_flag == "--competition-six-curriculum")
-        program += f" {competition_flag}"
-    args = tyro.cli(
-        TrainConfig, args=arguments, default=defaults,
-        prog=program, config=mjlab.TYRO_FLAGS,
-    )
-    launch_training(task_id, args)
-
-
 def run_debug_training(task_id: str, arguments: list[str]) -> None:
     """Apply debug defaults before parsing the native training overrides."""
-    _run_training_with_presets(task_id, arguments, debug=True)
+    from pointleg.train import run_pointleg_training
 
-
-def run_jump_warmup(arguments: list[str]) -> None:
-    """Reject the retired wall-free rehearsal instead of launching the wrong task."""
-    raise SystemExit("Jump 已使用从15%开始的平台课程，请移除 --warmup；旧模型需通过 transfer 迁移。")
+    run_pointleg_training(task_id, arguments, debug=True)
 
 
 def main() -> None:
@@ -94,38 +59,33 @@ def main() -> None:
             raise SystemExit("Usage: pointleg evaluate TASK_ID --checkpoint-file PATH")
         from pointleg.terrains.elevation import ELEVATION_TASK_TERRAINS
 
-        if sys.argv[1] == "PointLeg-Jump-v0":
-            from pointleg.evaluate_jump import main as run_evaluate
-        elif sys.argv[1] in ELEVATION_TASK_TERRAINS:
+        if sys.argv[1] in ELEVATION_TASK_TERRAINS:
             from pointleg.evaluate_elevation import main as run_evaluate
         else:
             from pointleg.evaluate import main as run_evaluate
 
         run_evaluate(sys.argv[1], sys.argv[2:])
         return
-    if "--warmup" in sys.argv[1:]:
-        if command != "train" or len(sys.argv) < 2 or sys.argv[1] != "PointLeg-Jump-v0":
-            raise SystemExit("--warmup requires: pointleg train PointLeg-Jump-v0 --warmup")
-        run_jump_warmup([argument for argument in sys.argv[2:] if argument != "--warmup"])
-        return
-    competition_flags = [flag for flag in COMPETITION_TRAINING_FLAGS if flag in sys.argv[1:]]
-    if competition_flags:
-        if len(competition_flags) > 1:
-            raise SystemExit("Choose one competition training preset.")
-        competition_flag = competition_flags[0]
-        if command != "train" or len(sys.argv) < 2 or sys.argv[1] != "PointLeg-SteppingStones-v0":
-            raise SystemExit(f"{competition_flag} requires: pointleg train PointLeg-SteppingStones-v0 {competition_flag}")
-        flags = {competition_flag, "--debug"}
-        arguments = [argument for argument in sys.argv[2:] if argument not in flags]
-        _run_training_with_presets(
-            sys.argv[1], arguments, debug="--debug" in sys.argv[2:], competition_flag=competition_flag,
-        )
-        return
+    for flag in ("--competition-six", "--competition-six-curriculum"):
+        if flag in sys.argv[1:]:
+            raise SystemExit(
+                f"{flag} 已停用。请使用 --hardness_final True，训练跟随当前解锁上限，回放固定最终难度。"
+            )
     if "--debug" in sys.argv[1:]:
         if command != "train" or len(sys.argv) < 2 or sys.argv[1] not in task_specs:
             raise SystemExit("--debug requires: pointleg train PointLeg-<task>-v0 --debug")
         arguments = [argument for argument in sys.argv[2:] if argument != "--debug"]
         run_debug_training(sys.argv[1], arguments)
+        return
+    if command == "train" and len(sys.argv) > 1 and sys.argv[1] in task_specs:
+        from pointleg.train import run_pointleg_training
+
+        run_pointleg_training(sys.argv[1], sys.argv[2:])
+        return
+    if command == "play" and len(sys.argv) > 1 and sys.argv[1] in task_specs:
+        from pointleg.play import run_pointleg_play
+
+        run_pointleg_play(sys.argv[1], sys.argv[2:])
         return
     runpy.run_module(f"mjlab.scripts.{command}", run_name="__main__")
 

@@ -12,7 +12,7 @@ from ..mdp.elevation_support import ElevationMeanPosturePenalty
 from ..mdp.slope import SlopeStepTimingPenalty, slope_hip_abduction_zero, slope_task_metric
 from .rl_cfg import elevation_ppo_runner_cfg
 
-
+#环境本体配置
 def slope_env_cfg(play=False):
     cfg = make_paired_elevation_env_cfg("slope", play=play)
     original = cfg.events["reset_elevation"].params["settings"]
@@ -24,6 +24,7 @@ def slope_env_cfg(play=False):
     cfg.episode_length_s = 120.
     for key in ("up_fraction", "down_fraction", "exit_loaded_feet"):
         cfg.metrics["slope_" + key] = MetricsTermCfg(func=slope_task_metric, params={"key": key})
+    #核心奖励项
     cfg.rewards.update({
         "forward_stall": RewardTermCfg(
             func=ElevationBasicStallPenalty, weight=-1.0,
@@ -59,7 +60,7 @@ def slope_env_cfg(play=False):
     })
     return cfg
 
-
+#训练器配置
 def slope_ppo_runner_cfg():
     cfg = elevation_ppo_runner_cfg()
     cfg.experiment_name = "pointleg_slope"

@@ -12,7 +12,7 @@ def configure_debug_training(
     terrain = env.scene.terrain
     if terrain is not None and terrain.terrain_generator is not None:
         generator = terrain.terrain_generator
-        generator.num_rows = 25 if "reset_jump" in env.events else (5 if "reset_elevation" in env.events else 2)
+        generator.num_rows = 5 if "reset_elevation" in env.events else 2
         generator.num_cols = len(generator.sub_terrains)
         generator.border_width = 2.0
         terrain.max_init_terrain_level = 0

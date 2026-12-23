@@ -51,7 +51,7 @@ class ElevationGaitTests(unittest.TestCase):
         self.assertEqual(cfg.rewards["feet_air_time"].weight, 0.)
         for name in ("step_quality", "foot_participation", "stride_length"):
             self.assertIn(name, cfg.rewards)
-            for other in ("PointLeg-Jump-v0", "PointLeg-Rough-v0", "PointLeg-RoughMixed-v0"):
+            for other in ("PointLeg-Rough-v0", "PointLeg-RoughMixed-v0"):
                 self.assertNotIn(name, load_env_cfg(other).rewards)
 
     def test_every_leg_can_earn_a_bounded_short_high_step(self):

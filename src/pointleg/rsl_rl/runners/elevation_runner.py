@@ -116,6 +116,8 @@ class ElevationOnPolicyRunner(MjlabOnPolicyRunner):
                     raw._elevation_curriculum.windows[raw._elevation_curriculum.terrain_names.index(name)].clear()
                 warnings.warn("Stair completion changed; cleared stair curriculum success windows while retaining unlocked levels.",
                               UserWarning, stacklevel=2)
+            if raw._elevation_curriculum.highest_unlocked:
+                self.env.reset()
         if not restore:
             raw.common_step_counter, self.current_learning_iteration = counter, iteration
         return result

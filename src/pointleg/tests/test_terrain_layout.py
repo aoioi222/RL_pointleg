@@ -1,4 +1,4 @@
-"""Verify every enabled task uses the compact atlas and consistent profiles."""
+"""Verify the requested physical layout of each task."""
 
 from copy import deepcopy
 import unittest
@@ -16,6 +16,12 @@ from pointleg.mdp.elevation import reset_elevation, select_elevation_terrain
 from pointleg.tests.test_elevation import fake_env
 
 
+def expected_layout(task):
+    if task in ("PointLeg-Stairs-v0", "PointLeg-SteppingStones-v0"):
+        return None
+    return (10, 5) if task == "PointLeg-Jump-v0" else (4, 4)
+
+
 class TerrainLayoutTests(unittest.TestCase):
     def test_training_play_and_debug_configs_keep_task_geometry_layout(self):
         for task, specification in TASK_SPECS.items():
@@ -24,7 +30,7 @@ class TerrainLayoutTests(unittest.TestCase):
             for play in (False, True):
                 with self.subTest(task=task, play=play):
                     cfg = load_env_cfg(task, play=play)
-                    expected = (10, 5) if task == "PointLeg-Jump-v0" else (4, 4)
+                    expected = expected_layout(task)
                     self.assertEqual(cfg.scene.terrain.terrain_generator.layout_shape, expected)
                     if not play:
                         configure_debug_training(cfg, load_rl_cfg(task))
@@ -46,7 +52,7 @@ class TerrainLayoutTests(unittest.TestCase):
                 spec = mujoco.MjSpec()
                 generator.compile(spec)
                 spec.compile()
-                expected = (10, 5) if task == "PointLeg-Jump-v0" else (4, 4)
+                expected = expected_layout(task) or (cfg.num_rows, len(cfg.sub_terrains))
                 self.assertEqual(generator.grid_shape, expected)
                 self.assertEqual(np.unique(positions, axis=0).shape, (expected[0] * expected[1], 3))
                 self.assertEqual(np.unique(np.asarray(positions)[:, 0]).size, expected[0])

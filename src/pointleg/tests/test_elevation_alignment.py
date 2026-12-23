@@ -34,16 +34,13 @@ def bias_tick(env, term, cfg):
 class ElevationAlignmentTests(unittest.TestCase):
     def test_changes_are_only_enabled_for_elevation_walking(self):
         walking = load_env_cfg("PointLeg-Elevation-v0")
-        jumping = load_env_cfg("PointLeg-Jump-v0")
         self.assertEqual(walking.rewards["lateral"].weight, -3.)
         self.assertEqual(walking.rewards["center"].weight, 0.)
         self.assertEqual(walking.rewards["center"].params["tolerance"], .01)
         self.assertEqual(walking.rewards["center"].params["scale"], .10)
         self.assertEqual(walking.rewards["heading"].weight, 0.)
         self.assertEqual(walking.rewards["yaw_rate"].weight, -.75)
-        self.assertEqual(jumping.rewards["lateral"].weight, -.5)
-        self.assertEqual(jumping.rewards["lateral"].func.__module__, "pointleg.mdp.jump")
-        for task in ("PointLeg-Jump-v0", "PointLeg-Rough-v0", "PointLeg-RoughMixed-v0", "PointLeg-Flat-v0"):
+        for task in ("PointLeg-Rough-v0", "PointLeg-RoughMixed-v0", "PointLeg-Flat-v0"):
             self.assertNotIn("hip_abduction_bias", load_env_cfg(task).rewards)
 
     def test_lateral_cost_uses_body_velocity_and_keeps_world_metrics_for_navigation(self):

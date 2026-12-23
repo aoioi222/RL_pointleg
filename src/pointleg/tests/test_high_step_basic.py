@@ -121,7 +121,7 @@ class BasicHighStepTests(unittest.TestCase):
         self.assertEqual(load_rl_cfg("PointLeg-HighStep-v0").algorithm,
                          load_rl_cfg("PointLeg-Flat-v0").algorithm)
         self.assertIn("foot_swing_height", flat.rewards)
-        for task in ("PointLeg-Flat-v0", "PointLeg-Elevation-v0", "PointLeg-Jump-v0"):
+        for task in ("PointLeg-Flat-v0", "PointLeg-Elevation-v0"):
             self.assertNotIn("support_timing", load_env_cfg(task).rewards)
 
     def test_tracking_peaks_at_target_and_does_not_pay_for_stillness_or_reversal(self):

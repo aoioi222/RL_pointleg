@@ -18,6 +18,9 @@ class Scene(dict):
 
 def recovery_env():
     cfg = load_env_cfg("PointLeg-RoughMixed-v0")
+    cfg.scene.terrain.terrain_generator.sub_terrains.update(
+        load_env_cfg("PointLeg-TireArray-v0").scene.terrain.terrain_generator.sub_terrains
+    )
     command = torch.tensor([[.25, 0., 0.], [-.25, 0., 0.], [.25, 0., 0.]])
     feet = torch.tensor([
         [.4, .15, .025], [.4, -.15, .025],

@@ -27,13 +27,14 @@ EvaluationProfile = Literal["nominal", "robust"]
 EVALUATION_SEEDS = (104729, 130363, 155921, 181081, 205759)
 DEFAULT_COMMAND = (0.4, 0.0, 0.0)
 MIXED_EVALUATION_COMMAND = (0.25, 0.0, 0.0)
+OBSTACLE_TASKS = ("PointLeg-RoughMixed-v0", "PointLeg-TireArray-v0")
 HIGH_STEP_EVALUATION_COMMAND = (0.2, 0.0, 0.0)
 
 
 def evaluation_command(task_id):
     if task_id == "PointLeg-HighStep-v0":
         return HIGH_STEP_EVALUATION_COMMAND
-    return MIXED_EVALUATION_COMMAND if task_id == "PointLeg-RoughMixed-v0" else DEFAULT_COMMAND
+    return MIXED_EVALUATION_COMMAND if task_id in OBSTACLE_TASKS else DEFAULT_COMMAND
 
 
 @dataclass(frozen=True)
@@ -58,6 +59,10 @@ class EpisodeResult:
     ring_peak_displacement_m: float = 0.0
     obstacle_completed: bool | None = None
     gait: dict | None = None
+    tire_peak_tilt_deg: float = 0.
+    tire_peak_compression_m: float = 0.
+    tire_rows_supported: int = 0
+    tire_outside: bool = False
 
 
 def checkpoint_sha256(path: Path) -> str:
@@ -77,7 +82,7 @@ def _split_episode_count(total: int, parts: int) -> list[int]:
 def _configure_case_env(task_id: str, profile: EvaluationProfile, seed: int, num_envs: int):
     cfg = evaluation_env_cfg(task_id, mode=profile)
     cfg.seed = seed
-    cfg.episode_length_s = MIXED_EPISODE_LENGTH_S if task_id == "PointLeg-RoughMixed-v0" else 20.0
+    cfg.episode_length_s = MIXED_EPISODE_LENGTH_S if task_id in OBSTACLE_TASKS else 20.0
     if "reset_mixed_obstacles" in cfg.events:
         cfg.events["reset_mixed_obstacles"].params["forward_only"] = True
     cfg.auto_reset = False
@@ -256,7 +261,9 @@ def _evaluate_seed_batch(
                         if bool(special[env_index]):
                             obstacle_complete = bool(raw_env._mixed_obstacles["complete"][env_index])
                             peak_push = float(raw_env._mixed_obstacles["peak_push"][env_index])
-                            success = success and obstacle_complete
+                            success = (reason == "obstacle_completed" and obstacle_complete
+                                       and not bool(terminated[env_index])
+                                       and mean_error <= .25 and is_stable)
                             if reason == "time_out" and not obstacle_complete:
                                 reason = "obstacle_incomplete"
                     if reason == "time_out" and not success:
@@ -266,6 +273,15 @@ def _evaluate_seed_batch(
                             reason = "velocity_error"
                         else:
                             reason = "post_completion_instability"
+                    tire_info = {}
+                    if task_id == "PointLeg-TireArray-v0":
+                        state = raw_env._mixed_obstacles
+                        tire_info = {
+                            "tire_peak_tilt_deg": float(state["peak_tilt"][env_index]),
+                            "tire_peak_compression_m": float(state["peak_compression"][env_index]),
+                            "tire_rows_supported": int(state["rows_supported"][env_index]),
+                            "tire_outside": bool(state["outside"][env_index]),
+                        }
                     results[env_index] = EpisodeResult(
                         success=success,
                         termination_reason=reason,
@@ -278,6 +294,7 @@ def _evaluate_seed_batch(
                         ring_peak_displacement_m=peak_push,
                         obstacle_completed=obstacle_complete,
                         gait=gait,
+                        **tire_info,
                     )
                 finished |= done
             ended = terminated | truncated
@@ -327,6 +344,12 @@ def build_case_report(
         "mean_contact_overload_n": _mean(results, "contact_overload"),
         "maximum_ring_displacement_m": max((r.ring_peak_displacement_m for r in results), default=0.0),
         "obstacle_completions": sum(r.obstacle_completed is True for r in results),
+        **({
+            "maximum_tire_tilt_deg": max((r.tire_peak_tilt_deg for r in results), default=0.),
+            "maximum_tire_compression_m": max((r.tire_peak_compression_m for r in results), default=0.),
+            "mean_tire_rows_supported": _mean(results, "tire_rows_supported"),
+            "tire_outside_failures": sum(r.tire_outside for r in results),
+        } if terrain_name == "movable_ring_array" else {}),
         "seeds": sorted({result.seed for result in results}),
         "gait_episodes": [result.gait for result in results if result.gait is not None],
     }
@@ -373,7 +396,8 @@ def run_evaluation(task_id: str, cfg: EvaluateConfig) -> dict:
         "seeds": list(EVALUATION_SEEDS),
         "criteria": {
             "minimum_success_rate": required_rate,
-            "minimum_progress_ratio": 0.60,
+            "minimum_progress_ratio": None if task_id == "PointLeg-TireArray-v0" else 0.60,
+            "require_complete_crossing_on_obstacles": task_id in OBSTACLE_TASKS,
             "maximum_mean_velocity_error_mps": 0.05 if task_id == "PointLeg-HighStep-v0" else 0.25,
             "high_step_gait_required": task_id == "PointLeg-HighStep-v0",
             "post_completion_stability_s": 0.5,

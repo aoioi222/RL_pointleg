@@ -119,7 +119,7 @@ def fixed_stair_heights(env):
             if name.startswith("stairs") and sub.stair_height_override is not None}
 
 
-def select_elevation_terrain(env, env_ids, settings: ElevationSettings, randomize_levels=False):
+def select_elevation_terrain(env, env_ids, settings: ElevationSettings, randomize_levels=False, hardness_final=False):
     """Restrict semantic types before the generic scene reset writes robot poses."""
     env._elevation_settings = settings
     ids = _ids(env, env_ids)
@@ -134,18 +134,26 @@ def select_elevation_terrain(env, env_ids, settings: ElevationSettings, randomiz
             terrain.terrain_types[ids] = 4
         else:
             allowed_names = walking_terrain_names(settings.terrain_kind)
+            if hardness_final:
+                allowed_names = tuple(name for name in allowed_names if name != FLAT_NAME)
             walking_types = torch.tensor([names.index(name) for name in allowed_names], device=env.device)
             terrain.terrain_types[ids] = walking_types[ids.remainder(len(walking_types))]
-        if randomize_levels:
-            terrain.terrain_levels[ids] = torch.randint(0, 5, (len(ids),), device=env.device)
-        elif hasattr(env, "_elevation_curriculum"):
-            caps = env._elevation_curriculum.level_caps[terrain.terrain_types[ids]]
-            terrain.terrain_levels[ids] = terrain.terrain_levels[ids].clamp_min(0).minimum(caps)
+        if hardness_final:
+            terrain.terrain_levels[ids] = terrain.cfg.terrain_generator.num_rows - 1
         else:
-            terrain.terrain_levels[ids] = 0
-        for kind in fixed_stair_heights(env):
-            stair_ids = ids[terrain.terrain_types[ids] == kind]
-            terrain.terrain_levels[stair_ids] = torch.randint(0, 5, (len(stair_ids),), device=env.device)
+            if randomize_levels:
+                terrain.terrain_levels[ids] = torch.randint(0, 5, (len(ids),), device=env.device)
+            elif hasattr(env, "_elevation_curriculum"):
+                course = env._elevation_curriculum
+                caps = course.level_caps[terrain.terrain_types[ids]]
+                terrain.terrain_levels[ids] = (
+                    caps if course.highest_unlocked else terrain.terrain_levels[ids].clamp_min(0).minimum(caps)
+                )
+            else:
+                terrain.terrain_levels[ids] = 0
+            for kind in fixed_stair_heights(env):
+                stair_ids = ids[terrain.terrain_types[ids] == kind]
+                terrain.terrain_levels[stair_ids] = torch.randint(0, 5, (len(stair_ids),), device=env.device)
     kinds = terrain.terrain_types[ids]
     if (settings.jump and (kinds != 4).any()) or (not settings.jump and (kinds == 4).any()):
         raise ValueError("Fixed elevation cases include a terrain forbidden for this task")
@@ -721,6 +729,7 @@ def elevation_metric(env, key):
 
 class ElevationTerrainCurriculum:
     def __init__(self, cfg, env):
+        self.highest_unlocked = bool(cfg.params.get("highest_unlocked", False))
         self.window_size = int(cfg.params.get("window_size", 100))
         self.threshold = float(cfg.params.get("threshold", 0.8))
         if self.window_size < 1 or not 0 <= self.threshold <= 1:
@@ -751,7 +760,8 @@ class ElevationTerrainCurriculum:
                 if len(self.windows[kind]) == self.window_size and sum(self.windows[kind]) / self.window_size >= self.threshold and self.level_caps[kind] < 4:
                     self.level_caps[kind] += 1
                     self.windows[kind].clear()
-            terrain.terrain_levels[index] = max(0, min(level + (1 if success else -1), int(self.level_caps[kind])))
+            if not self.highest_unlocked:
+                terrain.terrain_levels[index] = max(0, min(level + (1 if success else -1), int(self.level_caps[kind])))
         settings = getattr(env, "_elevation_settings", None)
         if settings is None:
             settings = env.cfg.events["reset_elevation"].params["settings"]

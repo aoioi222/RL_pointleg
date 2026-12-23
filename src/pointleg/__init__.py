@@ -1,6 +1,6 @@
 """点足障碍赛任务入口，通过 mjlab.tasks 插件入口加载。
 
-TASK_SPECS 集中维护核心技能、高程专项和跳跃任务。
+TASK_SPECS 集中维护核心技能和高程专项任务。
 环境和 PPO 工厂位于 config/，高程专项各自提供独立配置模块。
 占位任务完成地形、奖励、规则和终止配置后，将 enabled 改为 True 即可注册。
 恢复、返回启动区和快速保守模式由后续任务调度处理，不单独注册模型。
@@ -18,7 +18,6 @@ from .config.env_cfgs import (
     crawl_env_cfg,
     elevation_env_cfg,
     flat_env_cfg,
-    jump_env_cfg,
     rough_env_cfg,
     stepping_stones_env_cfg,
 )
@@ -28,17 +27,17 @@ from .config.rl_cfg import (
     elevation_ppo_runner_cfg,
     flat_ppo_runner_cfg,
     high_step_ppo_runner_cfg,
-    jump_ppo_runner_cfg,
     rough_ppo_runner_cfg,
+    tire_ppo_runner_cfg,
     stepping_stones_ppo_runner_cfg,
 )
-from .config.mixed_obstacles import rough_mixed_env_cfg
+from .config.mixed_obstacles import rough_mixed_env_cfg, tire_array_env_cfg
 from .config.high_step import high_step_env_cfg
 from .config.stairs import stairs_env_cfg, stairs_ppo_runner_cfg
 from .config.slope import slope_env_cfg, slope_ppo_runner_cfg
 from .rsl_rl.runners.elevation_runner import ElevationOnPolicyRunner
-from .rsl_rl.runners.jump_runner import JumpOnPolicyRunner
 from .rsl_rl.runners.stepping_stones_runner import SteppingStonesOnPolicyRunner
+from .rsl_rl.runners.terrain_runner import TerrainOnPolicyRunner
 
 
 @dataclass(frozen=True)
@@ -82,14 +81,22 @@ TASK_SPECS: dict[str, TaskSpec] = {
         runner_cls=ElevationOnPolicyRunner,
     ),
     "PointLeg-Rough-v0": TaskSpec(
-        description="崎岖地形，后续扩展轮胎阵和砖木坑",
+        description="随机起伏与低矮凸块全向行走",
         env_cfg_factory=rough_env_cfg,
         rl_cfg_factory=rough_ppo_runner_cfg,
+        runner_cls=TerrainOnPolicyRunner,
     ),
     "PointLeg-RoughMixed-v0": TaskSpec(
-        description="崎岖全向、正反跨栏与可移动圆环阵混合训练",
+        description="普通崎岖全向行走和带栏崎岖正反跨栏",
         env_cfg_factory=rough_mixed_env_cfg,
         rl_cfg_factory=rough_ppo_runner_cfg,
+        runner_cls=TerrainOnPolicyRunner,
+    ),
+    "PointLeg-TireArray-v0": TaskSpec(
+        description="两列四排可移动弹性轮胎，短边进入并从对侧迈下",
+        env_cfg_factory=tire_array_env_cfg,
+        rl_cfg_factory=tire_ppo_runner_cfg,
+        runner_cls=TerrainOnPolicyRunner,
     ),
     "PointLeg-Bridge-v0": TaskSpec(
         description="单木桥平衡与完整通行",
@@ -107,12 +114,7 @@ TASK_SPECS: dict[str, TaskSpec] = {
         description="限高匍匐，后续扩展全身净空和出框判定",
         env_cfg_factory=crawl_env_cfg,
         rl_cfg_factory=crawl_ppo_runner_cfg,
-    ),
-    "PointLeg-Jump-v0": TaskSpec(
-        description="触发后固定前跳跨平台间隙及中墙，前脚到后脚净跨距400至500毫米，四足稳定落地",
-        env_cfg_factory=jump_env_cfg,
-        rl_cfg_factory=jump_ppo_runner_cfg,
-        runner_cls=JumpOnPolicyRunner,
+        runner_cls=TerrainOnPolicyRunner,
     ),
 }
 

@@ -12,13 +12,15 @@ from pointleg.mdp.mixed_obstacles import (
     MixedObstacleVelocityCommand, obstacle_completed, obstacle_failed,
     obstacle_state, reset_mixed_obstacles, ring_push_penalty, obstacle_stalled,
 )
-from pointleg.robot_cfg import FOOT_SITE_NAMES
+from pointleg.robot_cfg import FOOT_SITE_NAMES, FOOT_BODY_NAMES
+from pointleg.mdp.obstacle_recovery import FOOT_CENTER_SITES
+from pointleg.mdp.tire_array import tire_contacts, tire_row_bonus, tire_outside
 from pointleg.terrains.mixed_obstacles import (
     RING_CENTER_Y, RING_COLUMNS, RING_FIRST_X, RING_HEIGHT,
     RING_NAMES, RING_OUTER_RADIUS, RING_ROWS, RING_SECTORS, RING_SPACING,
     START_X, FENCE_X, FENCE_APPROACH_DISTANCE, RING_APPROACH_DISTANCE,
     OBSTACLE_SPEED_RANGE, parking_centers, ring_centers, ring_spec, ring_inertia,
-    ring_section_dimensions,
+    ring_section_dimensions, PAD_COUNT, PAD_HEIGHT, RING_TERRAIN,
 )
 
 
@@ -38,11 +40,18 @@ class Body:
             projected_gravity_b=torch.tensor([[0., 0., -1.]]).repeat(count, 1),
             site_pos_w=torch.zeros(count, 4, 3), heading_w=torch.zeros(count),
         )
-        self.indexing = SimpleNamespace(root_body_id=index, geom_ids=torch.arange((index - 1) * RING_SECTORS, index * RING_SECTORS, dtype=torch.int32))
+        self.data.joint_pos = torch.zeros(count, PAD_COUNT)
+        first = (index - 1) * (1 + PAD_COUNT) + 1
+        self.indexing = SimpleNamespace(
+            root_body_id=first, body_ids=torch.arange(first, first + PAD_COUNT + 1),
+            joint_ids=torch.arange((index - 1) * PAD_COUNT, index * PAD_COUNT),
+            geom_ids=torch.arange((index - 1) * 2 * RING_SECTORS, index * 2 * RING_SECTORS),
+        )
         self.written = default.clone()
 
     def find_sites(self, name):
-        return [FOOT_SITE_NAMES.index(name)], [name]
+        names = FOOT_CENTER_SITES if name in FOOT_CENTER_SITES else FOOT_SITE_NAMES
+        return [names.index(name)], [name]
 
     def write_root_state_to_sim(self, value, env_ids):
         self.written[env_ids] = value
@@ -52,6 +61,10 @@ class Body:
 
 def mixed_env():
     cfg = load_env_cfg("PointLeg-RoughMixed-v0")
+    # Exercise both independent task types in the same synthetic batch.
+    cfg.scene.terrain.terrain_generator.sub_terrains.update(
+        load_env_cfg("PointLeg-TireArray-v0").scene.terrain.terrain_generator.sub_terrains
+    )
     scene = Scene(robot=Body(5, 0))
     scene.env_origins = torch.zeros(5, 3)
     scene.terrain = SimpleNamespace(
@@ -62,15 +75,24 @@ def mixed_env():
         scene[name] = Body(5, index + 1)
     scene["feet_ground_contact"] = SimpleNamespace(data=SimpleNamespace(found=torch.ones(5, 4)))
     scene["base_ground_contact"] = SimpleNamespace(data=SimpleNamespace(found=torch.zeros(5, 1)))
+    scene["tire_floor_contact"] = SimpleNamespace(
+        primary_names=FOOT_BODY_NAMES,
+        data=SimpleNamespace(found=torch.zeros(5, 4), pos=torch.zeros(5, 4, 3)),
+    )
+    scene["obstacle_foot_contact"] = SimpleNamespace(
+        primary_names=FOOT_BODY_NAMES, data=SimpleNamespace(force=torch.zeros(5, 4, 3)),
+    )
     radial, tangent, _ = ring_section_dimensions()
-    body_count = 1 + len(RING_NAMES)
-    geom_count = len(RING_NAMES) * RING_SECTORS
+    body_count = 1 + len(RING_NAMES) * (1 + PAD_COUNT)
+    geom_count = len(RING_NAMES) * 2 * RING_SECTORS
     model = SimpleNamespace(
         body_gravcomp=torch.ones(5, body_count),
         geom_size=torch.tensor([radial, tangent, .0825]).repeat(5, geom_count, 1),
         geom_rbound=torch.zeros(5, geom_count), geom_aabb=torch.zeros(5, geom_count, 2, 3),
         body_inertia=torch.zeros(5, body_count, 3), body_iquat=torch.zeros(5, body_count, 4),
-        body_ipos=torch.zeros(5, body_count, 3),
+        body_pos=torch.zeros(5, body_count, 3),
+        jnt_stiffness=torch.zeros(5, len(RING_NAMES) * PAD_COUNT),
+        geom_friction=torch.zeros(5, geom_count, 3),
     )
     return SimpleNamespace(
         scene=scene, num_envs=5, device="cpu", step_dt=0.02, common_step_counter=0,
@@ -78,15 +100,142 @@ def mixed_env():
     )
 
 
+def enter_tire(env):
+    data = env.scene["robot"].data
+    start = obstacle_state(env)["entry_x"][4]
+    data.root_link_pos_w[4, 0] = start + .1
+    data.site_pos_w[4, :, 0] = start + .2
+    data.site_pos_w[4, :, 2] = .19
+    env.scene["obstacle_foot_contact"].data.force[4, :, 2] = 30.
+    tire_contacts(env)
+
+
+def dismount(env):
+    data = env.scene["robot"].data
+    end = obstacle_state(env)["end_x"][4]
+    data.root_link_pos_w[4, 0] = end + .7
+    data.site_pos_w[4, :, 0] = end + .2
+    data.site_pos_w[4, :, 2] = .025
+    floor = env.scene["tire_floor_contact"].data
+    floor.found[4] = 1
+    floor.pos[4, :, 0] = end + .2
+    tire_contacts(env)
+
+
 class MixedObstacleTests(unittest.TestCase):
-    def test_array_has_two_centered_columns_and_seven_rows_along_positive_x(self):
-        self.assertEqual((RING_COLUMNS, RING_ROWS), (2, 7))
-        self.assertEqual(len(RING_NAMES), 14)
-        centers = ring_centers().reshape(7, 2, 3)
-        np.testing.assert_allclose(centers[:, :, 0], np.repeat((2.8 + np.arange(7) * .55)[:, None], 2, axis=1))
-        np.testing.assert_allclose(centers[:, :, 1], np.tile([3.725, 4.275], (7, 1)))
+    def test_fence_only_allocation_and_reset_without_tire_entities(self):
+        cfg = load_env_cfg("PointLeg-RoughMixed-v0")
+        env = mixed_env()
+        terrain = env.scene.terrain
+        terrain.cfg = cfg.scene.terrain
+        for name in RING_NAMES:
+            del env.scene[name]
+        env.sim = None
+        terrain.terrain_types[4] = 0
+        cfg.events["reset_mixed_obstacles"].func(env, None)
+        self.assertNotIn("rows", obstacle_state(env))
+        self.assertFalse(obstacle_failed(env).any())
+        for n in (4, 16, 32, 64, 256):
+            env.num_envs = n
+            terrain.terrain_types = torch.zeros(n, dtype=torch.long)
+            terrain.terrain_levels = torch.zeros_like(terrain.terrain_types)
+            terrain.env_origins = torch.zeros(n, 3)
+            terrain.get_terrain_origins = lambda level, kind: torch.stack((level, kind, level), dim=1)
+            cfg.events["allocate_fence_worlds"].func(env, None)
+            self.assertEqual((terrain.terrain_types < 2).sum().item(), n // 4)
+            self.assertTrue(torch.equal(terrain.env_origins[:, 1], terrain.terrain_types))
+
+    def test_standalone_tire_profiles_and_material_ranges(self):
+        from pointleg.config.evaluation import evaluation_env_cfg
+        task = "PointLeg-TireArray-v0"
+        for cfg, full, random in (
+            (load_env_cfg(task), False, True), (load_env_cfg(task, play=True), True, False),
+            (evaluation_env_cfg(task), True, False), (evaluation_env_cfg(task, "robust"), True, True),
+        ):
+            env = mixed_env()
+            env.scene.terrain.cfg = cfg.scene.terrain
+            env.scene.terrain.terrain_types.zero_()
+            reset = cfg.events["reset_mixed_obstacles"]
+            reset.func(env, None, **reset.params)
+            state = obstacle_state(env)
+            self.assertEqual(state["rows"][0].item(), 4 if full else 1)
+            self.assertAlmostEqual(state["ring_height"][0].item(), .165 if full else .055)
+            k = env.sim.model.jnt_stiffness
+            mu = env.sim.model.geom_friction[..., 0]
+            self.assertTrue(((k >= 4000) & (k <= 6000)).all())
+            self.assertTrue(((mu >= .65) & (mu <= 1.)).all())
+            if not random:
+                self.assertTrue((k == 5000.).all() and (mu == .8).all())
+
+    def test_two_simultaneous_outside_contacts_latch_but_hole_floor_is_legal(self):
+        env = mixed_env()
+        reset_mixed_obstacles(env, None)
+        enter_tire(env)
+        floor = env.scene["tire_floor_contact"].data
+        floor.found[4] = 1
+        floor.pos[4, :, 0] = obstacle_state(env)["entry_x"][4] + .275
+        for foot in (0, 1):
+            floor.pos[4, :, 1] = 0.
+            floor.pos[4, foot, 1] = .56
+            self.assertEqual(tire_contacts(env)[4], 1.)
+            self.assertFalse(tire_outside(env)[4])
+        floor.pos[4, 0, 1] = -.56
+        self.assertEqual(tire_contacts(env)[4], 2.)
+        dismount(env)
+        self.assertTrue(tire_outside(env)[4])
+        reset_mixed_obstacles(env, torch.tensor([1]))
+        self.assertTrue(tire_outside(env)[4])
+        reset_mixed_obstacles(env, torch.tensor([4]))
+        self.assertFalse(tire_outside(env)[4])
+
+    def test_exit_without_entry_is_invalid_and_rows_pay_only_once(self):
+        env = mixed_env()
+        reset_mixed_obstacles(env, None)
+        dismount(env)
+        self.assertFalse(obstacle_state(env)["exited"][4])
+        env.scene["tire_floor_contact"].data.found.zero_()
+        reset_mixed_obstacles(env, None)
+        enter_tire(env)
+        obstacle_completed(env)
+        self.assertEqual(tire_row_bonus(env)[4] * env.step_dt, 1.)
+        env.common_step_counter += 1
+        enter_tire(env)
+        obstacle_completed(env)
+        self.assertEqual(tire_row_bonus(env)[4], 0.)
+        dismount(env)
+        for _ in range(26):
+            env.common_step_counter += 1
+            obstacle_completed(env)
+        self.assertTrue(obstacle_state(env)["full_success"][4])
+
+    def test_tire_gate_counts_only_attempts_at_unlocked_cap(self):
+        from pointleg.tests.test_rough_training import terrain_curriculum_env
+        from pointleg.mdp.curriculums import rough_terrain_levels
+        cfg = load_env_cfg("PointLeg-TireArray-v0")
+        env = terrain_curriculum_env([3.] * 100, level=0)
+        terrain = env.scene.terrain
+        terrain.cfg.terrain_generator = cfg.scene.terrain.terrain_generator
+        terrain.terrain_origins = torch.zeros(10, 1, 3)
+        terrain.terrain_types.zero_()
+        env._mixed_obstacles = {"complete": torch.ones(100, dtype=torch.bool)}
+        term = cfg.curriculum["terrain_levels"]
+        term.params["initial_level_cap"] = 1
+        curriculum = rough_terrain_levels(term, env)
+        result = curriculum(env, torch.arange(100))
+        self.assertEqual(result["window_episodes"].item(), 0.)
+        self.assertEqual(result["level_cap"].item(), 1.)
+        env._mixed_obstacles["complete"][:20] = False
+        result = curriculum(env, torch.arange(100))
+        self.assertEqual(result["level_cap"].item(), 2.)
+
+    def test_array_has_two_centered_columns_and_four_rows_along_positive_x(self):
+        self.assertEqual((RING_COLUMNS, RING_ROWS), (2, 4))
+        self.assertEqual(len(RING_NAMES), 8)
+        centers = ring_centers().reshape(4, 2, 3)
+        np.testing.assert_allclose(centers[:, :, 0], np.repeat((2.8 + np.arange(4) * .55)[:, None], 2, axis=1))
+        np.testing.assert_allclose(centers[:, :, 1], np.tile([3.725, 4.275], (4, 1)))
         np.testing.assert_allclose(centers[:, :, 1].mean(axis=1), RING_CENTER_Y)
-        self.assertAlmostEqual(np.ptp(centers[:, :, 0]) + 2 * RING_OUTER_RADIUS, 3.85)
+        self.assertAlmostEqual(np.ptp(centers[:, :, 0]) + 2 * RING_OUTER_RADIUS, 2.20)
         self.assertAlmostEqual(np.ptp(centers[:, :, 1]) + 2 * RING_OUTER_RADIUS, 1.10)
         self.assertGreater(centers[:, :, 0].min() - RING_OUTER_RADIUS, START_X + .3)
         self.assertLess(centers[:, :, 0].max() + RING_OUTER_RADIUS + .60 + .5, 8.)
@@ -95,7 +244,7 @@ class MixedObstacleTests(unittest.TestCase):
         np.fill_diagonal(distances, np.inf)
         self.assertGreater(distances.min(), 2 * RING_OUTER_RADIUS)
 
-    def test_full_two_by_seven_array_compiles_as_independent_free_rings(self):
+    def test_full_two_by_four_array_compiles_as_independent_free_rings(self):
         spec = mujoco.MjSpec()
         spec.worldbody.add_geom(type=mujoco.mjtGeom.mjGEOM_PLANE, size=(8., 8., .1))
         for name, center in zip(RING_NAMES, ring_centers(), strict=True):
@@ -104,10 +253,10 @@ class MixedObstacleTests(unittest.TestCase):
         model = spec.compile()
         data = mujoco.MjData(model)
         mujoco.mj_forward(model, data)
-        self.assertEqual((model.nq, model.nv), (14 * 7, 14 * 6))
-        self.assertEqual(model.ngeom, 14 * RING_SECTORS + 1)
-        self.assertAlmostEqual(model.body_mass.sum(), 14 * 6.2)
-        np.testing.assert_allclose(data.xpos[1:], ring_centers())
+        self.assertEqual((model.nq, model.nv), (8 * (7 + PAD_COUNT), 8 * (6 + PAD_COUNT)))
+        self.assertEqual(model.ngeom, 8 * 2 * RING_SECTORS + 1)
+        self.assertAlmostEqual(model.body_mass.sum(), 8 * 6.2)
+        np.testing.assert_allclose(data.xpos[1::1 + PAD_COUNT], ring_centers())
         self.assertTrue(np.isfinite(data.qpos).all())
         self.assertTrue(all(contact.geom1 == 0 or contact.geom2 == 0 for contact in data.contact))
 
@@ -119,7 +268,7 @@ class MixedObstacleTests(unittest.TestCase):
             env.scene.terrain.terrain_levels[:] = level
             reset_mixed_obstacles(env, None, ring_start_x_range=(0., 0.))
             state = obstacle_state(env)
-            rows = 1 + (level * (RING_ROWS - 1) // 9)
+            rows = min(4, 1 + level * 4 // 9)
             row_counts.append(rows)
             active = state["ring_active"].reshape(5, RING_ROWS, RING_COLUMNS)
             self.assertTrue(active[:, :rows].all())
@@ -131,26 +280,26 @@ class MixedObstacleTests(unittest.TestCase):
             torch.testing.assert_close(
                 state["entry_x"], state["ring_initial"][:, 0, 0] - RING_OUTER_RADIUS,
             )
-        self.assertEqual(row_counts, [1, 1, 2, 3, 3, 4, 5, 5, 6, 7])
+        self.assertEqual(row_counts, [1, 1, 1, 2, 2, 3, 3, 4, 4, 4])
         slowest_start = state["entry_x"] - RING_APPROACH_DISTANCE - .30
         slowest_completion_s = (state["end_x"] + .60 - slowest_start) / OBSTACLE_SPEED_RANGE[0] + .50
         cfg = load_env_cfg("PointLeg-RoughMixed-v0")
         self.assertTrue((slowest_completion_s < cfg.episode_length_s).all())
-        self.assertAlmostEqual(state["end_x"][0].item(), 6.375 - START_X, places=6)
+        self.assertAlmostEqual(state["end_x"][0].item(), 4.725 - START_X, places=6)
 
-    def test_crossing_four_rows_does_not_complete_the_full_seven_row_array(self):
+    def test_crossing_two_rows_does_not_complete_the_full_four_row_array(self):
         env = mixed_env()
         reset_mixed_obstacles(env, None, ring_start_x_range=(0., 0.))
         state = obstacle_state(env)
         data = env.scene["robot"].data
-        old_exit = RING_FIRST_X - START_X + 3 * RING_SPACING + RING_OUTER_RADIUS
+        enter_tire(env)
+        old_exit = RING_FIRST_X - START_X + RING_SPACING + RING_OUTER_RADIUS
         data.root_link_pos_w[4, 0] = old_exit + .7
         data.site_pos_w[4, :, 0] = old_exit + .2
         for _ in range(30):
             env.common_step_counter += 1
             self.assertFalse(obstacle_completed(env)[4])
-        data.root_link_pos_w[4, 0] = state["end_x"][4] + .7
-        data.site_pos_w[4, :, 0] = state["end_x"][4] + .2
+        dismount(env)
         for _ in range(26):
             env.common_step_counter += 1
             complete = obstacle_completed(env)
@@ -161,13 +310,13 @@ class MixedObstacleTests(unittest.TestCase):
         reset_mixed_obstacles(env, None, forward_only=True, ring_start_x_range=(0., 0.))
         state = obstacle_state(env)
         data = env.scene["robot"].data
+        enter_tire(env)
         data.root_link_pos_w[2, 1] = .60
         data.root_link_pos_w[4, 1] = .56
         failed = obstacle_failed(env)
         self.assertFalse(failed[2])
         self.assertTrue(failed[4])
-        data.root_link_pos_w[4, 0] = state["end_x"][4] + .7
-        data.site_pos_w[4, :, 0] = state["end_x"][4] + .2
+        dismount(env)
         data.root_link_pos_w[4, 1] = .50
         for _ in range(30):
             env.common_step_counter += 1
@@ -182,10 +331,10 @@ class MixedObstacleTests(unittest.TestCase):
         model = ring_spec().compile()
         data = mujoco.MjData(model)
         mujoco.mj_forward(model, data)
-        self.assertEqual(model.nq, 7)
-        self.assertEqual(model.nv, 6)
+        self.assertEqual(model.nq, 7 + PAD_COUNT)
+        self.assertEqual(model.nv, 6 + PAD_COUNT)
         self.assertAlmostEqual(model.body_mass.sum(), 6.2)
-        self.assertEqual(model.ngeom, 24)
+        self.assertEqual(model.ngeom, 48)
         for angle in np.linspace(0.01, 2 * np.pi + 0.01, 48, endpoint=False):
             for radius in (0.10, 0.18, 0.23, 0.27, 0.30):
                 geom = np.array([-1], dtype=np.int32)
@@ -195,9 +344,19 @@ class MixedObstacleTests(unittest.TestCase):
                 else:
                     self.assertEqual(distance, -1.0)
 
+    def test_local_compression_preserves_hole_and_total_mass(self):
+        model = ring_spec().compile()
+        np.testing.assert_allclose(model.jnt_stiffness[1:], 5000.)
+        np.testing.assert_allclose(model.dof_damping[6:], 75.)
+        np.testing.assert_allclose(model.jnt_range[1:, 1], .020)
+        self.assertEqual(model.nexclude, PAD_COUNT)
+        self.assertEqual(model.nu, 0)
+        self.assertAlmostEqual(model.body_mass.sum(), 6.2)
+
     def test_ring_really_moves_under_force_instead_of_being_welded(self):
         spec = ring_spec()
-        spec.body("ring").gravcomp = 0.0
+        for body in spec.bodies[1:]:
+            body.gravcomp = 0.0
         spec.worldbody.add_geom(type=mujoco.mjtGeom.mjGEOM_PLANE, size=(5., 5., .1))
         model = spec.compile()
         data = mujoco.MjData(model)
@@ -214,19 +373,27 @@ class MixedObstacleTests(unittest.TestCase):
         self.assertEqual(len(original.scene.entities), 1)
         self.assertEqual(len(original.scene.terrain.terrain_generator.sub_terrains), 2)
         terrains = mixed.scene.terrain.terrain_generator.sub_terrains
-        np.testing.assert_allclose([t.proportion for t in terrains.values()], [.026, .024, .182, .168, .60])
-        self.assertAlmostEqual(terrains["random_rough"].proportion + terrains["low_random_bumps"].proportion, .05)
-        self.assertAlmostEqual(terrains["fenced_random_rough"].proportion + terrains["fenced_random_bumps"].proportion, .35)
+        np.testing.assert_allclose([t.proportion for t in terrains.values()], [.13, .12, .39, .36])
+        self.assertAlmostEqual(terrains["random_rough"].proportion + terrains["low_random_bumps"].proportion, .25)
+        self.assertAlmostEqual(terrains["fenced_random_rough"].proportion + terrains["fenced_random_bumps"].proportion, .75)
         self.assertAlmostEqual(sum(t.proportion for t in terrains.values()), 1.0)
         np.testing.assert_allclose(
             [t.proportion for t in original.scene.terrain.terrain_generator.sub_terrains.values()], [.52, .48],
         )
-        self.assertEqual(len(mixed.scene.entities), 15)
+        self.assertEqual(len(mixed.scene.entities), 1)
         self.assertEqual(list(mixed.observations["actor"].terms), list(original.observations["actor"].terms))
         self.assertEqual(list(mixed.observations["critic"].terms), list(original.observations["critic"].terms))
         self.assertEqual(list(mixed.actions), list(original.actions))
         self.assertTrue(mixed.terminations["obstacle_completed"].time_out)
-        self.assertLess(mixed.rewards["ring_push"].weight, 0)
+        self.assertNotIn("ring_push", mixed.rewards)
+        self.assertNotIn(RING_TERRAIN, terrains)
+        self.assertNotIn("ring_peak_tilt_deg", mixed.metrics)
+        tires = load_env_cfg("PointLeg-TireArray-v0")
+        self.assertEqual(len(tires.scene.entities), 9)
+        self.assertEqual(list(tires.scene.terrain.terrain_generator.sub_terrains), [RING_TERRAIN])
+        self.assertLess(tires.rewards["ring_push"].weight, 0)
+        for group in ("actor", "critic"):
+            self.assertEqual(list(tires.observations[group].terms), list(original.observations[group].terms))
 
     def test_fence_is_fifty_mm_thick_and_final_height_is_152_mm_above_support(self):
         cfg = load_env_cfg("PointLeg-RoughMixed-v0")
@@ -329,7 +496,7 @@ class MixedObstacleTests(unittest.TestCase):
 
     def test_ring_approach_does_not_change_fence_or_plain_spawns(self):
         env = mixed_env()
-        cfg = load_env_cfg("PointLeg-RoughMixed-v0")
+        cfg = load_env_cfg("PointLeg-TireArray-v0")
         self.assertEqual(cfg.events["reset_mixed_obstacles"].params["ring_start_x_range"], (-.3, .3))
         reset_mixed_obstacles(env, torch.arange(5), forward_only=True, ring_start_x_range=(0., 0.))
         initial = env.scene["robot"].written.clone()
@@ -446,13 +613,13 @@ class MixedObstacleTests(unittest.TestCase):
         env = mixed_env()
         reset_mixed_obstacles(env, torch.arange(5))
         state = obstacle_state(env)
+        enter_tire(env)
         self.assertEqual(ring_push_penalty(env)[4].item(), 0.0)
         env.scene[RING_NAMES[0]].data.root_link_pos_w[4, 0] += .08
         env.common_step_counter += 1
         self.assertGreater(ring_push_penalty(env)[4].item(), 0.0)
         data = env.scene["robot"].data
-        data.root_link_pos_w[4, 0] = state["end_x"][4] + .7
-        data.site_pos_w[4, :, 0] = state["end_x"][4] + .2
+        dismount(env)
         for _ in range(30):
             env.common_step_counter += 1
             self.assertFalse(obstacle_completed(env)[4])
@@ -471,7 +638,7 @@ class MixedObstacleTests(unittest.TestCase):
         from pointleg.config.evaluation import evaluation_env_cfg
         for cfg in (load_env_cfg("PointLeg-RoughMixed-v0", play=True), evaluation_env_cfg("PointLeg-RoughMixed-v0")):
             self.assertIn("reset_mixed_obstacles", cfg.events)
-            self.assertEqual(cfg.scene.terrain.terrain_generator.num_cols, 5)
+            self.assertEqual(cfg.scene.terrain.terrain_generator.num_cols, 4)
 
     def test_backward_crossing_also_requires_all_feet_and_stable_completion(self):
         env = mixed_env()
@@ -534,14 +701,19 @@ class MixedObstacleTests(unittest.TestCase):
         cfg = _configure_case_env("PointLeg-RoughMixed-v0", "nominal", 42, 5)
         self.assertTrue(cfg.events["reset_mixed_obstacles"].params["forward_only"])
         self.assertEqual(cfg.episode_length_s, 30.)
-        result = EpisodeResult(True, "obstacle_completed", .1, 4., .0, 2., .0, 42, .03, True)
+        tire = _configure_case_env("PointLeg-TireArray-v0", "robust", 42, 8)
+        self.assertTrue(tire.events["reset_mixed_obstacles"].params["full_course"])
+        result = EpisodeResult(True, "obstacle_completed", .1, 4., .0, 2., .0, 42, .03, True,
+                               tire_peak_compression_m=.012, tire_rows_supported=4)
         report = build_case_report("movable_ring_array", 9, [result], .8, command=(.25, 0., 0.))
+        self.assertEqual(report["maximum_tire_compression_m"], .012)
+        self.assertEqual(report["mean_tire_rows_supported"], 4.)
         self.assertEqual(report["obstacle_completions"], 1)
         self.assertAlmostEqual(report["maximum_ring_displacement_m"], .03)
         self.assertAlmostEqual(report["command"]["lin_vel_x"], .25)
 
     def test_height_course_starts_at_one_third_and_reaches_full_height(self):
-        cfg = load_env_cfg("PointLeg-RoughMixed-v0")
+        cfg = load_env_cfg("PointLeg-TireArray-v0")
         self.assertEqual(cfg.scene.terrain.terrain_generator.difficulty_range, (1.0 / 3, 1.0))
         self.assertEqual(cfg.scene.terrain.max_init_terrain_level, 0)
         self.assertEqual(cfg.curriculum["terrain_levels"].params["initial_level_cap"], 0)
@@ -555,12 +727,12 @@ class MixedObstacleTests(unittest.TestCase):
         self.assertAlmostEqual(heights[0].item(), .055, places=6)
         self.assertAlmostEqual(heights[-1].item(), .165, places=6)
         self.assertTrue((heights[1:] > heights[:-1]).all())
-        torch.testing.assert_close(env.sim.model.geom_size[:, 0, 2] * 2, heights)
-        torch.testing.assert_close(env.sim.model.geom_aabb[:, 0, 1, 2] * 2, heights)
-        torch.testing.assert_close(env.scene[RING_NAMES[0]].written[:, 2] * 2, heights)
+        torch.testing.assert_close(env.sim.model.geom_size[:, 0, 2] * 2 + PAD_HEIGHT, heights)
+        torch.testing.assert_close(env.sim.model.geom_aabb[:, 0, 1, 2] * 2 + PAD_HEIGHT, heights)
+        torch.testing.assert_close(env.scene[RING_NAMES[0]].written[:, 2] * 2 + PAD_HEIGHT, heights)
         self.assertTrue((env.sim.model.body_inertia[:, 1, 0][1:] > env.sim.model.body_inertia[:, 1, 0][:-1]).all())
         self.assertEqual(obstacle_state(env)["ring_active"][0].sum().item(), 2)
-        self.assertEqual(obstacle_state(env)["ring_active"][-1].sum().item(), 14)
+        self.assertEqual(obstacle_state(env)["ring_active"][-1].sum().item(), 8)
         before = env.sim.model.geom_size[4].clone()
         env.scene.terrain.terrain_levels[0] = 9
         reset_mixed_obstacles(env, torch.tensor([0]))
@@ -568,7 +740,7 @@ class MixedObstacleTests(unittest.TestCase):
 
     def test_scaled_ring_has_flat_collision_surface_and_consistent_inertia(self):
         for height in (.055, .11, .165):
-            model = ring_spec(position=(0., 0., height / 2), height=height).compile()
+            model = ring_spec(height=height).compile()
             data = mujoco.MjData(model)
             mujoco.mj_forward(model, data)
             geom = np.array([-1], dtype=np.int32)

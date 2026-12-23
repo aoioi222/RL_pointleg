@@ -1,25 +1,33 @@
-# =============================================================================
-# rl_cfg.py — PPO 训练超参数配置
-#
-# 【模块定位】
-#   各任务的算法层配置，由点足包入口在注册启用任务时调用。
-#   注意这里只描述"怎么训练"，不涉及环境本身（那是 env_cfgs.py 的事）。
-#
-# 【继承关系】rough_ppo_runner_cfg 是唯一的完整定义，另两个都调它再改字段：
-#       rough_ppo_runner_cfg  (完整模板)
-#              ├── flat_ppo_runner_cfg   改：实验名 + 最大迭代 10000
-#              └── crawl_ppo_runner_cfg  改：仅实验名
-#   所以改公共超参只需要动 rough 那个函数，另两个自动生效。
-#
-# 【关键超参说明】
-#   entropy_coef=0.003  熵奖励系数，控制探索强度。训练后期策略已经定型时
-#                       如果还保持高熵，动作会一直抖，常见做法是二/三轮训练时
-#                       手动降到 0.001 → 0.0008（注释里也是这么建议的）。
-#   schedule="adaptive" 按 KL 散度自适应调学习率：KL 太大就降 lr 防止策略崩，
-#                       KL 太小就升 lr 加快收敛，比固定 lr 稳得多。
-#   num_mini_batches    缓冲区越大，切得越细。注释给出了 2048→4、4096→8 的对照，
-#                       改 num_envs 时这两个数要一起调，否则单批样本太少、梯度噪声大。
-# =============================================================================
+"""
+rl_cfg.py — PPO 训练算法与运行器配置
+
+【模块定位】
+本文件存放各个任务对应的 PPO 训练超参、网络结构、训练流程配置。
+只定义“怎么训练”，环境状态、地形、奖励函数在 env_cfgs 中定义。
+各个任务启动时，选择对应的 *ppo_runner_cfg 传给训练入口。
+
+【继承关系】
+rough_ppo_runner_cfg 是基础模板，定义 Actor / Critic 网络、PPO 基础超参。
+其余任务配置默认继承它，按需覆盖实验名、gamma、学习率、特殊 runner 等字段：
+    rough_ppo_runner_cfg（基础模板）
+    ├── flat_ppo_runner_cfg        平地行走
+    ├── high_step_ppo_runner_cfg   高台/高台阶
+    ├── tire_ppo_runner_cfg        轮胎阵列地形
+    ├── crawl_ppo_runner_cfg       匍匐姿态
+    ├── elevation_ppo_runner_cfg   高程越障（楼梯、起伏地形等）
+    ├── bridge_ppo_runner_cfg      独木桥
+    └── stepping_stones_ppo_runner_cfg 梅花桩（自定义 PPO runner）
+
+【核心超参要点】
+hidden_dims=(512,256,128)：三层 MLP，Actor、Critic 结构一致，ELU 激活。
+obs_normalization=False：观测已经在环境侧做缩放，不再叠加在线归一化，便于调试。
+distribution_cfg：高斯连续动作，log_std 形式保证标准差为正、梯度稳定。
+entropy_coef：探索强度。常规流程：首轮 0.003，后续微调降到 0.001 / 0.0008，抑制动作抖动。
+schedule="adaptive"：基于 KL 散度自适应调整学习率，防止策略更新崩坏。
+gamma：回报折扣。长时序任务（梅花桩、高程越障）适当加大，让策略更看重远期收益。
+num_mini_batches、num_learning_epochs：配合 rollout 缓冲区大小一起调整，控制梯度噪声。
+save_interval：每隔若干迭代保存 checkpoint，方便中断续训、评估和部署。
+"""
 
 from mjlab.rl import (
     RslRlModelCfg,
@@ -30,21 +38,23 @@ from mjlab.rl import (
 
 def flat_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     """
-    平地环境PPO训练配置
-    基于rough_ppo_runner_cfg粗糙地形配置继承，仅修改实验名与最大训练迭代次数
-    返回：PPO训练运行器配置实例，用于平地步态训练
-
-    注意 max_iterations 这里从 20000 降到 10000：平地任务简单、收敛快，
-    练太久反而会因为熵系数没降而停留在抖动状态。
+    平地环境 PPO 训练配置
+    继承 rough_ppo_runner_cfg，仅修改实验名称与最大迭代次数。
+    平地任务收敛快，设置较小 max_iterations，避免后期策略抖动。
+    返回：PPO 运行器配置实例，用于平地步态训练。
     """
     cfg = rough_ppo_runner_cfg()
-    cfg.experiment_name = "pointleg_flat"  # 实验名称，日志/模型保存文件夹名
-    cfg.max_iterations = 10_000         # 平地最大训练迭代轮次
+    cfg.experiment_name = "pointleg_flat"  # 日志、模型保存目录名称
+    cfg.max_iterations = 10_000            # 平地任务最大迭代轮次
     return cfg
 
 
 def high_step_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
-    """Keep the walking networks and isolate the high-step experiment logs."""
+    """
+    高台/高台阶训练配置
+    继承平地配置，保留网络与训练基础参数，独立日志区分实验。
+    返回：PPO 运行器配置实例。
+    """
     cfg = flat_ppo_runner_cfg()
     cfg.experiment_name = "pointleg_high_step"
     cfg.logger = "tensorboard"
@@ -54,100 +64,107 @@ def high_step_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
 
 def rough_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     """
-    粗糙地形PPO基础配置（公共基础模板）
-    Actor、Critic网络结构、PPO算法超参数全部在此定义
-    flat、crawl模式均复用此配置，仅少量字段做覆盖修改
-    返回：完整PPO on‑policy训练运行器配置
+    PPO 基础模板（公共配置）
+    定义 Actor、Critic 网络结构、PPO 基础超参、rollout 与保存策略。
+    所有常规任务默认继承此配置，按需覆盖字段。
+    返回：完整 PPO on-policy 运行器配置。
     """
     return RslRlOnPolicyRunnerCfg(
-        # Actor策略网络配置
+        # Actor 策略网络
         actor=RslRlModelCfg(
-            hidden_dims=(512, 256, 128),  # Actor隐藏层维度：3层MLP
-            activation="elu",              # 激活函数ELU
-            obs_normalization=False,       # 是否开启观测归一化，此处关闭
-                                           # 关闭的原因：观测已在 env_cfgs 里按项做了 scale
-                                           # （如角速度 ×0.25、关节速度 ×0.05），
-                                           # 再叠一层在线归一化会让量纲含义变得难以追踪
+            hidden_dims=(512, 256, 128),
+            activation="elu",
+            obs_normalization=False,
             distribution_cfg={
-                "class_name": "GaussianDistribution",  # 动作分布：高斯分布（连续动作空间）
-                "init_std": 1.0,                       # 初始动作标准差
-                                                       # 1.0 偏大，意味着开局动作幅度接近满量程，
-                                                       # 配合 entropy_coef 一起构成早期探索强度
-                "std_type": "log",                     # std参数存储形式：log域，网络输出log_std
-                                                       # log 域保证 std 恒正，且梯度尺度更均匀
+                "class_name": "GaussianDistribution",
+                "init_std": 1.0,
+                "std_type": "log",
             },
         ),
-        # Critic价值网络配置
+        # Critic 价值网络，与 Actor 结构对齐
         critic=RslRlModelCfg(
-            hidden_dims=(512, 256, 128),  # Critic隐藏层维度，与Actor结构保持一致
-            activation="elu",              # 激活函数ELU
-            obs_normalization=False,       # 观测归一化关闭，与Actor对齐
+            hidden_dims=(512, 256, 128),
+            activation="elu",
+            obs_normalization=False,
         ),
-        # PPO算法核心超参数
+        # PPO 算法核心参数
         algorithm=RslRlPpoAlgorithmCfg(
-            value_loss_coef=1.0,               # value loss损失权重系数
-            use_clipped_value_loss=True,       # 使用裁剪版value loss，防止价值函数更新震荡
-            clip_param=0.2,                    # PPO重要性采样裁剪系数 ε
-            entropy_coef=0.003,                # 熵奖励系数，鼓励探索；第一轮0.003，第二轮0.001，第三轮0.0008
-            num_learning_epochs=5,             # 每批数据重复训练轮次；缓冲区2048设5，4096设3
-            num_mini_batches=4,                # minibatch数量；缓冲区2048设4，4096设8
-            learning_rate=8.0e-4,              # 优化器学习率
-            schedule="adaptive",               # KL自适应学习率调度策略
-            gamma=0.99,                        # 回报折扣因子
-            lam=0.95,                          # GAE‑Lambda广义优势估计系数
-            desired_kl=0.01,                   # 目标KL散度，adaptive调度以此调整lr
-            max_grad_norm=1.0,                 # 梯度裁剪最大范数，防止梯度爆炸
+            value_loss_coef=1.0,
+            use_clipped_value_loss=True,
+            clip_param=0.2,
+            entropy_coef=0.003,
+            num_learning_epochs=5,
+            num_mini_batches=4,
+            learning_rate=8.0e-4,
+            schedule="adaptive",
+            gamma=0.99,
+            lam=0.95,
+            desired_kl=0.01,
+            max_grad_norm=1.0,
         ),
-        experiment_name="pointleg_rough",  # 粗糙地形实验名称
-                                        # 决定日志与模型保存目录：logs/<experiment_name>/<时间戳>/
-        save_interval=100,              # 每多少迭代保存一次模型checkpoint
-        num_steps_per_env=24,           # 每个环境每次采集的时间步数量
-                                        # rollout 总样本数 = num_steps_per_env × num_envs
-                                        # 默认 24×2048 = 49152，缓冲区很大，
-                                        # 显存吃紧时优先降 num_envs（这也是之前 8G 显卡 OOM 的原因）
-        max_iterations=20_000,          # 粗糙地形最大训练迭代轮次
+        experiment_name="pointleg_rough",
+        save_interval=100,
+        num_steps_per_env=24,
+        max_iterations=20_000,
     )
+
+
+def tire_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """
+    轮胎阵列地形训练配置
+    继承基础模板，仅修改实验名，独立保存日志与模型。
+    返回：PPO 运行器配置实例。
+    """
+    cfg = rough_ppo_runner_cfg()
+    cfg.experiment_name = "pointleg_tire_array"
+    return cfg
+
 
 def crawl_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     """
-    匍匐姿态训练PPO配置
-    直接继承rough_ppo_runner_cfg全部超参，仅修改实验名称
-    返回：匍匐模式训练运行器配置
+    匍匐姿态训练配置
+    继承基础模板，仅修改实验名称。
+    返回：PPO 运行器配置实例。
     """
     cfg = rough_ppo_runner_cfg()
-    cfg.experiment_name = "pointleg_crawl"  # 实验名称，日志/模型保存文件夹名
+    cfg.experiment_name = "pointleg_crawl"
     return cfg
 
 
 def elevation_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
-    """高程越障的同结构迁移配置和较长折扣时间尺度。"""
+    """
+    高程类越障基础配置（楼梯、起伏地形）
+    调大 gamma 以重视长时序推进收益，降低学习率让训练更稳。
+    返回：PPO 运行器配置实例。
+    """
     cfg = rough_ppo_runner_cfg()
     cfg.experiment_name = "pointleg_elevation"
     cfg.algorithm.gamma = 0.995
     cfg.algorithm.learning_rate = 3.0e-4
     return cfg
 
-
 def bridge_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
-    """单木桥 PPO 初始配置，独立保存训练日志与模型。"""
+    """
+    独木桥训练配置
+    继承基础模板，独立实验名称区分日志。
+    返回：PPO 运行器配置实例。
+    """
     cfg = rough_ppo_runner_cfg()
     cfg.experiment_name = "pointleg_bridge"
     return cfg
 
 
 def stepping_stones_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
-    """梅花桩 PPO 初始配置，独立保存训练日志与模型。"""
+    """
+    梅花桩训练配置
+    使用自定义 SteppingStonesPPO runner，大幅提高 gamma 强化远期落脚收益，降低学习率。
+    clip_actions 限制动作输出范围。
+    返回：PPO 运行器配置实例。
+    """
     cfg = rough_ppo_runner_cfg()
     cfg.experiment_name = "pointleg_stepping_stones"
+    cfg.algorithm.class_name = "pointleg.rsl_rl.runners.stepping_stones_runner:SteppingStonesPPO"
+    cfg.clip_actions = 10.0
     cfg.algorithm.gamma = 0.9995
     cfg.algorithm.learning_rate = 3.0e-4
-    return cfg
-
-
-def jump_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
-    """平台间隙及中墙共用一个固定跳跃策略。"""
-    cfg = elevation_ppo_runner_cfg()
-    cfg.experiment_name = "pointleg_jump"
-    cfg.logger = "tensorboard"
-    cfg.upload_model = False
     return cfg

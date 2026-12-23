@@ -1251,13 +1251,6 @@ def stepping_stones_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     return make_stepping_stones_env_cfg(play=play)
 
 
-def jump_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-    """触发后固定前跳，跨平台间隙及中墙，落地四足稳定。"""
-    from .jump import make_jump_env_cfg
-
-    return make_jump_env_cfg(play=play)
-
-
 # ======================================================================
 # 匍匐钻杆环境：低矮障碍穿越训练
 # ======================================================================

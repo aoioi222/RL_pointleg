@@ -42,8 +42,8 @@ src/pointleg/__init__.py: TASK_SPECS
        v
 src/pointleg/run.py: main
   list      -> 列注册任务与未启用占位项
-  train     -> mjlab.scripts.train；debug/warmup 分支先调整默认配置
-  play      -> mjlab.scripts.play
+  train     -> pointleg.train 解析 hardness_final 和原生训练选项，交给 mjlab.scripts.train.launch_training
+  play      -> pointleg.play 解析 hardness_final，传入回放配置给 mjlab.scripts.play.run_play
   evaluate  -> 通用评估或 Elevation/Jump 专用评估
   transfer  -> Elevation/Jump 的纯网络权重迁移
 ```
@@ -65,6 +65,8 @@ src/pointleg/run.py: main
 | 梅花桩训练与任务观测 | `src/pointleg/config/stepping_stones.py` |
 | PPO 网络、学习率、实验名 | `src/pointleg/config/rl_cfg.py` |
 | 小规模训练参数 | `src/pointleg/config/debug.py` |
+| 训练和回放难度入口 | `src/pointleg/train.py`、`src/pointleg/play.py` |
+| 崎岖、混合、轮胎和匍匐按地形解锁与保存 | `src/pointleg/mdp/curriculums.py`、`src/pointleg/rsl_rl/runners/terrain_runner.py` |
 | nominal/robust 配置 | `src/pointleg/config/evaluation.py` |
 | 奖励、终止、课程、命令和动作处理 | `src/pointleg/mdp/` |
 | 物理场地与出生原点 | `src/pointleg/terrains/` |

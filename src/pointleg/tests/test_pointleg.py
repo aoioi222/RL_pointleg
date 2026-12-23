@@ -19,6 +19,7 @@ from mjlab.tasks.registry import list_tasks, load_env_cfg, load_rl_cfg, load_run
 
 from pointleg import robot_cfg
 from pointleg.mdp import lowpass_actions, rewards, terminations
+from pointleg.rsl_rl.runners.terrain_runner import TerrainOnPolicyRunner
 
 
 class FakeScene(dict):
@@ -86,7 +87,7 @@ class PointLegRegressionTests(unittest.TestCase):
         for mode in ("Flat", "Rough", "Crawl"):
             task_id = f"PointLeg-{mode}-v0"
             self.assertIn(task_id, list_tasks())
-            self.assertIsNone(load_runner_cls(task_id))
+            self.assertIs(load_runner_cls(task_id), None if mode == "Flat" else TerrainOnPolicyRunner)
             self.assertEqual(load_rl_cfg(task_id).experiment_name, f"pointleg_{mode.lower()}")
 
     def test_config_parameters_and_sensor_rays(self):

@@ -269,7 +269,7 @@ class FunctionalIntegrationTests(unittest.TestCase):
             self.assertEqual(cfg.rewards["touchdown_speed"].weight, -.2)
             self.assertEqual(cfg.observations, base.observations)
             self.assertEqual(cfg.actions, base.actions)
-        for task in ("PointLeg-Jump-v0", "PointLeg-HighStep-v0", "PointLeg-Rough-v0"):
+        for task in ("PointLeg-HighStep-v0", "PointLeg-Rough-v0"):
             cfg = load_env_cfg(task)
             self.assertNotIn("body_clearance", cfg.rewards)
             self.assertNotIn("touchdown_speed", cfg.rewards)

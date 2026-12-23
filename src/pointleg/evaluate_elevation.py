@@ -92,7 +92,7 @@ def summarize_functional_metrics(episodes):
 
 def evaluation_cases(task_id, include_target_wall=True):
     if task_id not in ELEVATION_TASK_TERRAINS:
-        raise ValueError("Expected Elevation or a walking specialization; platform Jump uses pointleg.evaluate_jump")
+        raise ValueError("Expected Elevation or a walking specialization")
     terrain_kind = ELEVATION_TASK_TERRAINS[task_id]
     names = walking_terrain_names(terrain_kind)
     cases = [{"terrain_type": name, "terrain_level": level, "wall_height_override_m": None,
@@ -182,7 +182,7 @@ def _run_batch(task_id, checkpoint, options, seed, cases, repetitions, device):
 
 def run_evaluation(task_id, options):
     if task_id not in ELEVATION_TASK_TERRAINS:
-        raise ValueError("Expected Elevation or a walking specialization; platform Jump uses pointleg.evaluate_jump")
+        raise ValueError("Expected Elevation or a walking specialization")
     if options.profile not in ("nominal", "robust") or options.episodes_per_case < 1:
         raise ValueError("Choose nominal/robust and a positive episode count")
     if not math.isfinite(options.forward_speed) or options.forward_speed <= 0 or options.wall_index not in (0, 1, 2):

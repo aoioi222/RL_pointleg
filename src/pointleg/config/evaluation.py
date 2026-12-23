@@ -17,11 +17,14 @@ def configure_evaluation(
     cfg.seed = 42 if cfg.seed is None else cfg.seed
     cfg.episode_length_s = int(1e9)
     cfg.curriculum = {}
+    cfg.events.pop("allocate_fence_worlds", None)
+    if "tire_outside" in cfg.terminations:
+        cfg.events["reset_mixed_obstacles"].params.update(full_course=True, randomize=mode == "robust")
     if mode == "nominal":
         cfg.events = {
             name: term for name, term in cfg.events.items()
             if name in ("reset_scene", "positive_rewards", "reset_mixed_obstacles",
-                        "select_elevation_terrain", "reset_elevation", "select_jump_terrain", "reset_jump")
+                        "select_elevation_terrain", "reset_elevation")
         }
         if "reset_elevation" in cfg.events:
             cfg.events["reset_elevation"].params["randomize"] = False
@@ -36,7 +39,7 @@ def configure_evaluation(
         generator = terrain.terrain_generator
         generator.curriculum = True
         generator.num_cols = len(generator.sub_terrains)
-        generator.num_rows = 25 if "reset_jump" in cfg.events else 5
+        generator.num_rows = 5
     return cfg
 
 

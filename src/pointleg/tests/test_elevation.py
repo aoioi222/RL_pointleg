@@ -685,14 +685,5 @@ class ElevationTransferTests(unittest.TestCase):
             self.assertEqual(env.common_step_counter, 0)
             self.assertEqual(env._elevation_curriculum.level_caps.tolist(), [0] * 6)
 
-    def test_retired_flat_warmup_is_rejected(self):
-        spec = mujoco.MjSpec()
-        spec.worldbody.add_body(name="terrain")
-        out = ElevationTerrainCfg(kind="wall_sequence", size=TILE_SIZE, wall_height_override=0).function(1, spec, np.random.default_rng(42))
-        self.assertEqual(len(out.geometries), 1)
-        with self.assertRaisesRegex(ValueError, "retired"):
-            _TransferEnv("PointLeg-Jump-v0", warmup=True)
-
-
 if __name__ == "__main__":
     unittest.main()

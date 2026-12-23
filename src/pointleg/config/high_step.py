@@ -28,6 +28,7 @@ def high_step_env_cfg(play: bool = False):
     contact.fields = ("found", "force", "pos", "normal", "tangent")
     contact.global_frame = True
     contact.history_length = cfg.decimation
+    #指令
     command = cfg.commands["twist"]
     command.ranges.lin_vel_x = (0.15, 0.25)
     command.ranges.lin_vel_y = (0.0, 0.0)
@@ -49,6 +50,7 @@ def high_step_env_cfg(play: bool = False):
         "action_rate", "joint_pos_limits", "body_collision", "is_terminated",
         "command_orthogonal_drift",
     )
+    #奖励项
     rewards = {name: cfg.rewards[name] for name in retained}
     rewards["action_rate"].weight = -0.005
     rewards["command_orthogonal_drift"].weight = -3.0

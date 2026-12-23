@@ -157,6 +157,12 @@ class RewardManager(ManagerBase):
       terms.append((name, [self._step_reward[env_idx, idx].cpu().item()]))
     return terms
 
+  def get_step_reward_rates(self, names: tuple[str, ...]) -> torch.Tensor:
+    """Return the weighted rates of terms already computed in this step."""
+    return torch.stack(
+      [self._step_reward[:, self._term_names.index(name)] for name in names], dim=1
+    )
+
   def get_term_cfg(self, term_name: str) -> RewardTermCfg:
     if term_name not in self._term_names:
       raise ValueError(f"Term '{term_name}' not found in active terms.")

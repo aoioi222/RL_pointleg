@@ -37,7 +37,8 @@ class SwingMetricTests(unittest.TestCase):
         self.assertIs(cfg.metrics["swing_peak_height"].func, FootSwingPeakHeightMetric)
         self.assertEqual(cfg.metrics["swing_peak_height"].reduce, "last")
         self.assertNotIn("foot_swing_height", cfg.rewards)
-        self.assertEqual(len(cfg.rewards), 40)
+        self.assertNotIn("ring_push", cfg.rewards)
+        self.assertIn("swing_peak_height", load_env_cfg("PointLeg-TireArray-v0").metrics)
         self.assertNotIn("swing_peak_height", load_env_cfg("PointLeg-Rough-v0").metrics)
 
     def test_peak_is_measured_at_physical_foot_bottom_and_logged_on_landing(self):

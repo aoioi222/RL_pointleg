@@ -71,7 +71,7 @@ class ElevationClearanceTests(unittest.TestCase):
         self.assertEqual(walking.rewards["swing_clearance"].weight, -.4)
         self.assertIn("elevation_swing_peak_height", walking.metrics)
         self.assertEqual(walking.rewards["feet_air_time"].weight, 0.)
-        for task in ("PointLeg-Jump-v0", "PointLeg-Flat-v0", "PointLeg-Rough-v0", "PointLeg-RoughMixed-v0"):
+        for task in ("PointLeg-Flat-v0", "PointLeg-Rough-v0", "PointLeg-RoughMixed-v0"):
             self.assertNotIn("swing_clearance", load_env_cfg(task).rewards)
         self.assertEqual(list(walking.observations["actor"].terms), list(load_env_cfg("PointLeg-Rough-v0").observations["actor"].terms))
         self.assertNotIn("swing_clearance", {sensor.name for sensor in walking.scene.sensors})

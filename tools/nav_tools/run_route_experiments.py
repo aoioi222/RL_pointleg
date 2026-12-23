@@ -20,7 +20,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--points", type=Path, required=True)
     parser.add_argument("--terrain-xml", type=Path, default=PROJECT_ROOT / "tools/nav_tools/xml/1hao.xml")
     parser.add_argument("--onnx", type=Path, default=PROJECT_ROOT / "model_6800.onnx")
-    parser.add_argument("--out-dir", type=Path, default=PROJECT_ROOT / "sim2sim/route_experiments")
+    parser.add_argument("--out-dir", type=Path, default=PROJECT_ROOT / "sim2sim_all_work/route_experiments")
     parser.add_argument("--start-yaw-offset-deg", type=float, default=-180.0)
     parser.add_argument("--heading-offset-deg", type=float, default=180.0)
     parser.add_argument("--start-z", type=float, default=0.75)
@@ -72,7 +72,7 @@ def run_sim_case(
     case_out.mkdir(parents=True, exist_ok=True)
     cmd = [
         sys.executable,
-        "sim2sim/nav_route_sim2sim_check.py",
+        str(PROJECT_ROOT / "sim2sim_all_work/nav_route_sim2sim_check.py"),
         "--terrain-xml",
         str(args.terrain_xml),
         "--points",

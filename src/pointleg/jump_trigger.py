@@ -6,7 +6,7 @@ import math
 class JumpTrigger:
     """Latch one trigger; repeated requests cannot restart an active jump."""
 
-    duration = 3.
+    duration = 3.0
 
     def __init__(self):
         self.started_at = None
@@ -25,14 +25,13 @@ class JumpTrigger:
             self.started_at = monotonic_seconds
             self.armed = False
         if self.started_at is None:
-            return (0., 0., 0.)
+            return (0.0, 0.0, 0.0)
         elapsed = monotonic_seconds - self.started_at
         if elapsed >= self.duration:
             self.finish()
-            return (0., 0., 0.)
-        return (1., elapsed / self.duration, 0.)
+            return (0.0, 0.0, 0.0)
+        return (1.0, elapsed / self.duration, 0.0)
 
     def finish(self):
-        """Call after four-foot stable landing or a runtime abort."""
         self.started_at = None
         self.armed = False

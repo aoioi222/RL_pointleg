@@ -4,6 +4,7 @@ The torque figures are peaks, not continuous ratings or stall-torque samples.
 The supplied FOC curve was measured at 60 V and 25 degrees Celsius.
 """
 
+
 from dataclasses import dataclass
 import math
 

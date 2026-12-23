@@ -32,14 +32,14 @@ def check_viser(env):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--task", choices=("PointLeg-Elevation-v0", "PointLeg-Jump-v0"))
+    parser.add_argument("--task", choices=("PointLeg-Elevation-v0",))
     parser.add_argument("--steps", type=int, default=16)
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--viser-gui", action="store_true", help="Initialize and close the real Viser scene and GUI")
     args = parser.parse_args()
-    for task in (args.task,) if args.task else ("PointLeg-Elevation-v0", "PointLeg-Jump-v0"):
+    for task in (args.task,) if args.task else ("PointLeg-Elevation-v0",):
         cfg = load_env_cfg(task, play=True)
-        count = 4 if task == "PointLeg-Jump-v0" else 5
+        count = 5
         cfg.scene.num_envs = count
         env = ManagerBasedRlEnv(cfg, device=args.device)
         try:
@@ -47,13 +47,8 @@ def main():
             assert obs["actor"].shape == (count, 45)
             assert obs["critic"].shape == (count, 325)
             types = env.scene.terrain.terrain_types
-            if task.endswith("Jump-v0"):
-                assert set(types.tolist()) == {0, 1}
-                assert env.scene.terrain.grid_shape == (10, 5)
-                assert env.scene.terrain.terrain_origins.shape == (25, 2, 3)
-            else:
-                assert set(types.tolist()) == {0, 1, 2, 3, 5}
-                assert env._elevation["covered"].shape == (count, STAIR_TREAD_COUNT)
+            assert set(types.tolist()) == {0, 1, 2, 3, 5}
+            assert env._elevation["covered"].shape == (count, STAIR_TREAD_COUNT)
             if task == "PointLeg-Elevation-v0":
                 approach = env._elevation["entry_x"] - env._elevation["start_x"]
                 assert bool(((approach >= 1.5) & (approach <= 2.1)).all())
@@ -69,10 +64,7 @@ def main():
                 obs, reward, _, _, _ = env.step(torch.zeros(count, 12, device=env.device))
                 assert torch.isfinite(reward).all()
                 assert torch.isfinite(obs["actor"]).all() and torch.isfinite(obs["critic"]).all()
-                if task.endswith("Jump-v0"):
-                    supported |= bool((env._jump["source_support"].sum(dim=1) > 0).any())
-                else:
-                    supported |= bool((env._elevation["support_count"] > 0).any())
+                supported |= bool((env._elevation["support_count"] > 0).any())
             if args.steps >= 64:
                 assert supported, "Physical support contacts were not detected"
             if task == "PointLeg-Elevation-v0":

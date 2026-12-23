@@ -197,7 +197,7 @@ class HighStepCorrectionTests(unittest.TestCase):
         flat = load_env_cfg("PointLeg-Flat-v0")
         self.assertEqual(cfg.actions, flat.actions)
         self.assertEqual(list(cfg.observations["actor"].terms), list(flat.observations["actor"].terms))
-        for task in ("PointLeg-Flat-v0", "PointLeg-Rough-v0", "PointLeg-Elevation-v0", "PointLeg-Jump-v0"):
+        for task in ("PointLeg-Flat-v0", "PointLeg-Rough-v0", "PointLeg-Elevation-v0"):
             self.assertNotIn("high_step_support", load_env_cfg(task).rewards)
         self.assertEqual(load_rl_cfg("PointLeg-HighStep-v0").algorithm.learning_rate, 8.e-4)
 

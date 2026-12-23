@@ -1,6 +1,10 @@
 """Check ordered gait and competition geometry without physical simulation."""
 
+from contextlib import redirect_stdout
+from io import StringIO
+import os
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree
 from pathlib import Path
 import math
@@ -11,7 +15,9 @@ import mujoco
 
 from mjlab.tasks.registry import load_env_cfg
 from mjlab.managers.reward_manager import RewardManager
+from mjlab.managers.recorder_manager import RecorderManager
 from mjlab.managers.termination_manager import TerminationManager, TerminationTermCfg
+from pointleg.config.stepping_stones import make_stepping_stones_env_cfg
 from pointleg.mdp import stepping_stones as mdp
 from pointleg.mdp.fixed_stone_gait import EXIT, HOLD, FixedStoneGait, foothold_schedule
 from pointleg.terrains.stepping_stones import SteppingStonesTerrainCfg, stone_centers, right_platform_start
@@ -84,6 +90,43 @@ class FixedGaitTests(unittest.TestCase):
         saved = self.gait.completed.clone()
         self.tick(30)
         torch.testing.assert_close(self.gait.completed, saved)
+
+    def test_early_hind_lift_is_charged_once_and_blocks_the_two_solo_steps(self):
+        for _ in range(2):
+            self.complete_step()
+        self.assertEqual(self.gait.phase.tolist(), [2, 2])
+        self.assertEqual(self.gait.destinations(self.counts)[0].tolist(), [3, HOLD, HOLD, HOLD])
+        self.support[0, 3] = self.support[1, 2] = False
+        self.surface[0, 3] = self.surface[1, 2] = -1
+        self.tick(3)
+        torch.testing.assert_close(self.gait.pulses["early_hind_lift"], torch.zeros(2))
+        self.tick(1)
+        torch.testing.assert_close(self.gait.pulses["early_hind_lift"], torch.ones(2))
+        self.tick(12)
+        torch.testing.assert_close(self.gait.pulses["early_hind_lift"], torch.ones(2))
+        self.assertTrue(self.gait.early_hind_lost_support_this_step.all())
+        self.assertEqual(self.gait.phase.tolist(), [2, 2])
+
+        self.support[:] = True
+        self.surface.copy_(self.gait.support_surface)
+        self.complete_step()
+        self.assertEqual(self.gait.phase.tolist(), [3, 3])
+        self.gait.clear_control(self.active)
+        self.support[:, 3] = False
+        self.surface[:, 3] = -1
+        self.pos[:, 3, 2] = .27
+        self.tick(8)
+        self.assertFalse(self.gait.early_hind_lost_support_this_step.any())
+        self.pos[:, 3] = self.gait.targets[:, 3]
+        self.surface[:, 3] = 2
+        self.support[:, 3] = True
+        self.tick(15)
+        self.assertEqual(self.gait.phase.tolist(), [3, 3])
+        self.support[0, 2] = False
+        self.surface[0, 2] = -1
+        self.tick(4)
+        self.assertEqual(self.gait.phase.tolist(), [3, 4])
+        torch.testing.assert_close(self.gait.pulses["early_hind_lift"], torch.tensor([1., 0.]))
 
     def test_standing_cannot_advance_or_collect_progress(self):
         self.tick(500)
@@ -284,7 +327,7 @@ class FixedGaitTests(unittest.TestCase):
         self.assertEqual(self.gait.phase.sum().item(), 0)
         self.assertFalse(self.gait.correct_landing.any())
 
-    def test_scraping_below_minimum_clearance_cannot_finish(self):
+    def test_low_airborne_swing_can_finish_after_real_supported_landings(self):
         moving = self.gait.destinations(self.counts) != HOLD
         self.support[moving] = False
         self.surface[moving] = -1
@@ -294,9 +337,9 @@ class FixedGaitTests(unittest.TestCase):
         self.surface[moving] = self.gait.destinations(self.counts)[moving]
         self.support[moving] = True
         self.tick(16)
-        self.assertEqual(self.gait.phase.sum().item(), 0)
+        self.assertEqual(self.gait.phase.tolist(), [1, 1])
 
-    def test_seven_centimetres_clearance_is_required_for_swing_and_pair_qualification(self):
+    def test_clearance_target_does_not_prevent_recognition_of_supported_steps(self):
         moving = self.gait.destinations(self.counts) != HOLD
         destinations = self.gait.destinations(self.counts).clone()
         targets = self.gait.targets.clone()
@@ -306,16 +349,36 @@ class FixedGaitTests(unittest.TestCase):
         heights = torch.tensor([.269, .27])[:, None].expand(-1, 4)
         self.pos[..., 2] = torch.where(moving, heights, self.pos[..., 2])
         self.tick(8)
-        self.assertFalse(self.gait.lifted[0].any())
+        self.assertTrue(self.gait.lifted[0, moving[0]].all())
         self.assertTrue(self.gait.lifted[1, moving[1]].all())
-        self.assertEqual(self.gait.pair_lifted.tolist(), [False, True])
+        self.assertEqual(self.gait.pair_lifted.tolist(), [True, True])
         self.pos[moving] = targets[moving]
         self.surface[moving] = destinations[moving]
         self.support[moving] = True
         self.tick(16)
-        self.assertEqual(self.gait.phase.tolist(), [0, 1])
+        self.assertEqual(self.gait.phase.tolist(), [1, 1])
 
-    def test_pair_overlap_needs_both_swing_feet_seven_centimetres_high_together(self):
+    def test_low_clearance_landings_advance_through_fourth_step(self):
+        for _ in range(3):
+            moving = self.gait.destinations(self.counts) != HOLD
+            targets = self.gait.targets.clone()
+            destinations = self.gait.destinations(self.counts).clone()
+            self.support[moving] = False
+            self.surface[moving] = -1
+            self.pos[..., 2] = torch.where(moving, .24, self.pos[..., 2])
+            self.tick(8)
+            self.pos[moving] = targets[moving]
+            self.surface[moving] = destinations[moving]
+            self.support[moving] = True
+            self.tick(16)
+        self.assertEqual(self.gait.phase.tolist(), [3, 3])
+        self.assertEqual(self.gait.destinations(self.counts)[:, 3].tolist(), [2, 2])
+        self.support[:, 2] = False
+        self.surface[:, 2] = -1
+        self.tick(4)
+        self.assertTrue(self.gait.left_rear_early_on_fourth.all())
+
+    def test_pair_overlap_tracks_airborne_feet_with_different_peak_times(self):
         moving = self.gait.destinations(self.counts) != HOLD
         self.support[moving] = False
         self.surface[moving] = -1
@@ -326,7 +389,7 @@ class FixedGaitTests(unittest.TestCase):
         self.pos[:, 3, 2] = .27
         self.tick(8)
         self.assertTrue(self.gait.lifted[moving].all())
-        self.assertFalse(self.gait.pair_lifted.any())
+        self.assertTrue(self.gait.pair_lifted.all())
         self.pos[:, [0, 3], 2] = .27
         self.tick(4)
         self.assertTrue(self.gait.pair_lifted.all())
@@ -349,7 +412,7 @@ class FixedGaitTests(unittest.TestCase):
         self.complete_step()
         self.assertEqual(self.gait.phase.tolist(), [1, 1])
 
-    def test_peak_height_and_air_duration_must_belong_to_the_same_flight(self):
+    def test_airborne_duration_belongs_to_current_flight(self):
         moving = self.gait.destinations(self.counts) != HOLD
         self.support[moving] = False
         self.surface[moving] = -1
@@ -367,9 +430,10 @@ class FixedGaitTests(unittest.TestCase):
         self.surface[moving] = self.gait.destinations(self.counts)[moving]
         self.support[moving] = True
         self.tick(16)
-        self.assertEqual(self.gait.phase.tolist(), [0, 0])
+        self.assertEqual(self.gait.phase.tolist(), [1, 1])
 
-    def test_second_solo_flight_cannot_reuse_previous_pair_overlap(self):
+    def test_later_paired_step_allows_solo_retry_after_partner_lands(self):
+        self.complete_step()
         moving = self.gait.destinations(self.counts) != HOLD
         self.support[moving] = False
         self.surface[moving] = -1
@@ -379,16 +443,66 @@ class FixedGaitTests(unittest.TestCase):
         self.surface[moving] = self.gait.destinations(self.counts)[moving]
         self.support[moving] = True
         self.tick(2)
-        self.surface[:, 3] = -1
-        self.support[:, 3] = False
-        self.pos[:, 3, 2] = .27
+        self.surface[:, 2] = -1
+        self.support[:, 2] = False
+        self.pos[:, 2, 2] = .27
         self.tick(8)
-        self.pos[:, 3] = self.gait.targets[:, 3]
-        self.surface[:, 3] = 0
-        self.support[:, 3] = True
+        self.pos[:, 2] = self.gait.targets[:, 2]
+        self.surface[:, 2] = 1
+        self.support[:, 2] = True
+        self.tick(32)
+        self.assertEqual(self.gait.phase.tolist(), [2, 2])
+
+    def test_paired_retry_does_not_preserve_partner_after_support_loss(self):
+        self.complete_step()
+        moving = self.gait.destinations(self.counts) != HOLD
+        destinations = self.gait.destinations(self.counts).clone()
+        targets = self.gait.targets.clone()
+        self.support[moving] = False
+        self.surface[moving] = -1
+        self.pos[..., 2] = torch.where(moving, .27, self.pos[..., 2])
+        self.tick(8)
+        self.pos[:, 1] = targets[:, 1]
+        self.surface[:, 1] = destinations[:, 1]
+        self.support[:, 1] = True
         self.tick(16)
-        self.assertEqual(self.gait.phase.tolist(), [0, 0])
-        self.assertFalse(self.gait.pair_lifted.any())
+        self.assertTrue(self.gait.paired_contact[:, 1].all())
+        self.support[:, 1] = False
+        self.tick(1)
+        self.assertFalse(self.gait.paired_contact[:, 1].any())
+        self.support[:, 1] = True
+        self.pos[:, 2] = targets[:, 2]
+        self.surface[:, 2] = destinations[:, 2]
+        self.support[:, 2] = True
+        self.tick(32)
+        self.assertEqual(self.gait.phase.tolist(), [1, 1])
+
+    def test_paired_retry_after_wrong_landing_keeps_partner_on_target(self):
+        self.complete_step()
+        moving = self.gait.destinations(self.counts) != HOLD
+        targets = self.gait.targets.clone()
+        destinations = self.gait.destinations(self.counts).clone()
+        self.support[moving] = False
+        self.surface[moving] = -1
+        self.pos[..., 2] = torch.where(moving, .27, self.pos[..., 2])
+        self.tick(8)
+        self.pos[moving] = targets[moving]
+        self.surface[moving] = destinations[moving]
+        self.surface[:, 2] = 0
+        self.support[moving] = True
+        self.tick(16)
+        self.assertTrue(self.gait.paired_contact[:, 1].all())
+        self.assertFalse(self.gait.paired_contact[:, 2].any())
+        self.assertEqual(self.gait.swing_mask(self.counts)[:, 1].tolist(), [False, False])
+        self.support[:, 2] = False
+        self.surface[:, 2] = -1
+        self.pos[:, 2, 2] = .27
+        self.tick(8)
+        self.pos[:, 2] = targets[:, 2]
+        self.surface[:, 2] = destinations[:, 2]
+        self.support[:, 2] = True
+        self.tick(16)
+        self.assertEqual(self.gait.phase.tolist(), [2, 2])
 
     def test_support_loss_cannot_contribute_to_legal_swing_duration(self):
         moving = self.gait.destinations(self.counts) != HOLD
@@ -579,7 +693,7 @@ class CompetitionCurriculumTests(unittest.TestCase):
             self.assertEqual(len(output.geometries), count + 3)
             exit_box = output.geometries[-1].geom
             self.assertAlmostEqual(exit_box.pos[0] - output.origin[0] - exit_box.size[0], exit_start)
-        scene = Path(__file__).resolve().parents[3] / "sim2sim/terrain/scene_terrain.xml"
+        scene = Path(__file__).resolve().parents[3] / "sim2sim_all_work/terrain/scene_terrain.xml"
         body = ElementTree.parse(scene).find(".//body[@name='stepping_stones']")
         expected = [body.find("geom[@name='stones_entry_platform']")]
         expected += sorted([geom for geom in body.findall("geom") if geom.attrib["name"].startswith("stone_")],
@@ -614,6 +728,10 @@ class FixedGaitIntegrationTests(unittest.TestCase):
         mdp.reset_stepping_stones(self.env, None)
         self.state = self.env._stepping_stones
         self.gait = self.state["fixed_gait"]
+        robot = self.env.scene["robot"].data
+        right_rear_hip_pitch = self.state["right_rear_hip_pitch_id"]
+        robot.joint_pos[:, right_rear_hip_pitch] = .80
+        robot.default_joint_pos[:, right_rear_hip_pitch] = .80
         self.pos = torch.tensor([[[.72, .2, .2], [.72, -.2, .2], [.10, .2, .2], [.10, -.2, .2]]] * 2)
         self.found = torch.ones(2, 4, dtype=torch.bool)
         self.substeps = 0
@@ -647,6 +765,102 @@ class FixedGaitIntegrationTests(unittest.TestCase):
         self.assertTrue(self.state["visited"][:, 0].all())
         self.assertFalse(self.state["visited"][:, 1:].any())
         self.assertEqual(mdp.fixed_gait_observation(self.env).shape, (2, 18))
+
+    def test_opening_right_rear_can_retry_while_left_front_keeps_stable_support(self):
+        moving = self.gait.destinations(self.state["active_count"]) != HOLD
+        targets = self.gait.targets.clone()
+        self.found[moving] = False
+        self.pos[moving] = targets[moving]
+        self.pos[..., 2].masked_fill_(moving, .27)
+        self.tick(8)
+        self.assertTrue(self.gait.pair_lifted.all())
+
+        self.pos[moving] = targets[moving]
+        self.pos[:, 3, 0] -= .04
+        self.found[moving] = True
+        self.tick(15)
+        self.assertFalse(self.gait.pair_lifted.any())
+        self.assertTrue(self.gait.swing_mask(self.state["active_count"])[:, 0].all())
+        self.tick(1)
+        self.assertTrue(self.state["visited"][:, 0].all())
+        torch.testing.assert_close(
+            mdp.fixed_gait_observation(self.env)[:, 12:16], torch.tensor([[0., 0., 0., 1.]] * 2)
+        )
+
+        force = self.env.scene["stepping_foot_contact"].data.force
+        force[1, 0, 0] = 6.0
+        self.found[:, 3] = False
+        self.pos[:, 3, 2] = .27
+        self.tick(8)
+        force[1, 0, 0] = 10.0
+        self.assertEqual(self.gait.opening_left_front_contact.tolist(), [True, False])
+        self.pos[:, 3] = targets[:, 3]
+        self.found[:, 3] = True
+        self.tick(15)
+        self.assertEqual(self.gait.phase.tolist(), [0, 0])
+        self.tick(1)
+        self.assertEqual(self.gait.phase.tolist(), [1, 0])
+        self.assertFalse(self.gait.opening_left_front_contact.any())
+
+    def test_exit_withholds_right_rear_progress_until_it_bears_weight(self):
+        for _ in range(5):
+            self.swing()
+        self.assertEqual(self.gait.destinations(self.state["active_count"])[0].tolist(), [HOLD, HOLD, HOLD, EXIT])
+        target = self.gait.targets[0, 3].clone()
+        self.pos[0, 3] = target
+        self.pos[0, 3, 2] = .27
+        self.found[0, 3] = False
+        self.tick(8)
+        torch.testing.assert_close(self.gait.best_progress[0], torch.tensor(.50))
+        self.pos[0, 3] = target
+        self.found[0, 3] = True
+        self.tick(15)
+        self.assertFalse(self.gait.done[0].item())
+        torch.testing.assert_close(self.gait.best_progress[0], torch.tensor(.50))
+        self.tick(1)
+        self.assertTrue(self.gait.done[0].item())
+        torch.testing.assert_close(self.gait.pulses["progress"][0], torch.tensor(.50))
+
+    def test_right_rear_gap_cost_only_charges_the_exit_transfer(self):
+        name = "stepping_gait_right_rear_gap"
+        manager = RewardManager({name: self.env.cfg.rewards[name]}, self.env)
+        starting_feet = self.pos[:, 3].clone()
+        self.found[:, 3] = False
+        self.pos[:, 3, 0] = torch.tensor([.86, .78])
+        self.pos[:, 3, 2] = .14
+        self.tick(4)
+        torch.testing.assert_close(manager.compute(.02), torch.zeros(2))
+
+        self.pos[:, 3] = starting_feet
+        self.found[:, 3] = True
+        for _ in range(5):
+            self.swing()
+        self.assertEqual(self.gait.support_surface[0, 3].item(), 2)
+        self.assertEqual(self.gait.destinations(self.state["active_count"])[:, 3].tolist(), [EXIT, HOLD])
+        self.found[:, 3] = False
+        self.pos[:, 3, 0] = self.state["right_platform_start"] - .05
+        self.pos[:, 3, 2] = .14
+        self.tick(4)
+        torch.testing.assert_close(manager.compute(.02), torch.tensor([-.16, 0.]))
+
+        self.pos[0, 3, 0] = self.state["right_platform_start"][0] + .01
+        self.tick(4)
+        torch.testing.assert_close(manager.compute(.02), torch.zeros(2))
+
+    def test_right_rear_exit_balance_uses_the_rear_edge_of_the_support_triangle(self):
+        name = "stepping_gait_right_rear_exit_balance"
+        manager = RewardManager({name: self.env.cfg.rewards[name]}, self.env)
+        com = self.env.scene["robot"].data.data.subtree_com[:, 0]
+        com[:, :2] = torch.tensor([1.575, 0.0])
+        self.tick(4)
+        torch.testing.assert_close(manager.compute(.02), torch.zeros(2))
+        for _ in range(5):
+            self.swing()
+        self.tick(4)
+        torch.testing.assert_close(manager.compute(.02), torch.tensor([-.08, 0.]), atol=1e-5, rtol=0)
+        com[0, 0] = 1.64
+        self.tick(4)
+        torch.testing.assert_close(manager.compute(.02), torch.zeros(2))
 
     def test_left_rear_drop_counts_before_the_two_stone_exit_edge(self):
         for _ in range(4):
@@ -781,7 +995,7 @@ class FixedGaitIntegrationTests(unittest.TestCase):
         env.reset_terminated = torch.tensor([False, True])
         torch.testing.assert_close(term.func(env, **term.params), torch.zeros(2))
 
-    def test_knee_reversal_penalizes_a_single_substep_without_terminating(self):
+    def test_knee_reversal_has_no_dedicated_reward_or_termination(self):
         env = self.env
         robot = env.scene["robot"].data
         knees = self.state["knee_ids"]
@@ -789,43 +1003,122 @@ class FixedGaitIntegrationTests(unittest.TestCase):
         robot.joint_pos[0, knees[3]] = math.radians(5.)
         robot.joint_pos[1, knees] = -math.radians(5.)
         self.tick(1)
-        term = env.cfg.rewards["stepping_knee_reverse"]
-        torch.testing.assert_close(term.func(env), torch.tensor([env.physics_dt / env.step_dt, 0.]))
-        self.assertLess(term.weight, 0.0)
-        joint_limits = env.cfg.terminations["joint_pos_out_of_limits"]
-        self.assertFalse(joint_limits.func(env, **joint_limits.params).any())
+        self.assertNotIn("stepping_knee_reverse", env.cfg.rewards)
+        torch.testing.assert_close(mdp.stepping_knee_reverse_penalty(env), torch.tensor([env.physics_dt / env.step_dt, 0.]))
+        torch.testing.assert_close(mdp.stepping_joint_limit_penalty(env), torch.zeros(2))
         self.assertFalse(mdp.stepping_failed(env).any())
 
         robot.joint_pos[0, knees[3]] = 0.0
         self.tick(3)
-        torch.testing.assert_close(term.func(env), torch.tensor([.25, 0.]))
+        torch.testing.assert_close(mdp.stepping_knee_reverse_penalty(env), torch.tensor([.25, 0.]))
         self.tick(1)
-        torch.testing.assert_close(term.func(env), torch.zeros(2))
+        torch.testing.assert_close(mdp.stepping_knee_reverse_penalty(env), torch.zeros(2))
 
-    def test_only_the_reverse_side_of_each_knee_is_exempt_from_joint_limit_reset(self):
+    def test_joint_limit_penalty_skips_knee_reversal_but_charges_deep_flexion(self):
         env = self.env
         robot = env.scene["robot"].data
-        robot.joint_pos_limits = torch.tensor([-2.65, 2.65]).expand(2, 12, 2)
-        joint_limits = env.cfg.terminations["joint_pos_out_of_limits"]
-        for knee in self.state["knee_ids"]:
-            robot.joint_pos[:, knee] = torch.tensor([2.64, -2.64])
-            self.assertEqual(joint_limits.func(env, **joint_limits.params).tolist(), [False, True])
-            robot.joint_pos[:, knee] = 0.0
+        knees = self.state["knee_ids"]
+        robot.joint_pos[0, knees] = 2.66
+        robot.joint_pos[1, knees] = -2.66
+        self.tick(4)
+        torch.testing.assert_close(mdp.stepping_joint_limit_penalty(env), torch.tensor([0., 1.]))
+        torch.testing.assert_close(mdp.stepping_knee_reverse_penalty(env), torch.tensor([1., 0.]))
 
-        robot.joint_pos[0, self.state["knee_ids"][3]] = 2.64
-        robot.joint_pos[:, self.state["hip_abduction_ids"][0]] = torch.tensor([2.64, -2.64])
-        self.assertTrue(joint_limits.func(env, **joint_limits.params).all())
+    def test_hip_limit_charges_physics_substeps_and_allows_recovery(self):
+        env = self.env
+        self.assertNotIn("joint_pos_out_of_limits", env.cfg.terminations)
+        self.assertNotIn("joint_pos_out_of_limits", make_stepping_stones_env_cfg(play=True).terminations)
+        robot = env.scene["robot"].data
+        hip = self.state["hip_abduction_ids"][0]
+        robot.joint_pos_limits[:, hip] = torch.tensor([-.436, .611])
+        hip_pitch = env.scene["robot"].joint_names.index("fl_hip_pitch_joint")
+        robot.joint_pos_limits[1, hip_pitch] = torch.tensor([-2.58, 2.58])
+        robot.joint_pos[0, hip] = math.radians(36.21)
+        robot.joint_pos[1, hip_pitch] = -2.57
+        self.tick(1)
+        name = "stepping_joint_limit"
+        manager = RewardManager({name: env.cfg.rewards[name]}, env)
+        torch.testing.assert_close(manager.compute(.02), torch.tensor([-.25, -.125]), atol=1e-5, rtol=0)
+        self.assertFalse(mdp.stepping_failed(env).any())
+        robot.joint_pos.zero_()
+        self.tick(4)
+        torch.testing.assert_close(manager.compute(.02), torch.zeros(2))
+
+    def test_play_reset_trace_logs_exact_joint_and_excludes_exempt_knee(self):
+        with patch.dict(os.environ, {"POINTLEG_TRACE_RESETS": "1"}):
+            play = make_stepping_stones_env_cfg(play=True)
+            self.assertNotIn("stepping_resets", make_stepping_stones_env_cfg().recorders)
+        with patch.dict(os.environ, {"POINTLEG_TRACE_RESETS": "0"}):
+            self.assertNotIn("stepping_resets", make_stepping_stones_env_cfg(play=True).recorders)
+
+        env = self.env
+        robot = env.scene["robot"]
+        robot.data.joint_pos_limits = torch.tensor([-2.65, 2.65]).expand(2, 12, 2).clone()
+        hip = self.state["hip_abduction_ids"][0]
+        knee = self.state["knee_ids"][0]
+        robot.data.joint_pos_limits[0, hip] = torch.tensor([-.436, .611])
+        robot.data.joint_pos[0, hip] = .60
+        robot.data.joint_pos[0, knee] = 2.64
+        self.state["failure"][:] = True
+        self.gait.phase[1] = 3
+        self.gait.left_rear_early_swing_time[1] = .005
+        self.gait.stable[1, 3] = .010
+        env.termination_manager = TerminationManager({
+            "stepping_failed": env.cfg.terminations["stepping_failed"],
+        }, env)
+        env.termination_manager.compute()
+        stream = StringIO()
+        with redirect_stdout(stream):
+            RecorderManager(play.recorders, env).record_pre_reset(torch.arange(2))
+        joint_reset, ground_reset = stream.getvalue().splitlines()
+        self.assertIn(f"terms=stepping_failed | {robot.joint_names[hip]}", joint_reset)
+        self.assertIn("angle=34.38deg penalty_at=33.86deg range=", joint_reset)
+        self.assertNotIn(robot.joint_names[knee], joint_reset)
+        self.assertTrue(ground_reset.endswith("terms=stepping_failed | gait_step=4 lr_early_ms=5 rr_stable_ms=10"))
 
     def test_metrics_distinguish_active_first_phase_and_missing_pair(self):
         torch.testing.assert_close(mdp.stepping_metric(self.env, "gait_ready"), torch.ones(2))
         torch.testing.assert_close(mdp.stepping_metric(self.env, "gait_lifted_fraction"), torch.zeros(2))
         torch.testing.assert_close(mdp.stepping_metric(self.env, "gait_pair_ready"), torch.zeros(2))
 
+    def test_gait_stats_keep_one_terminal_sample_per_episode(self):
+        env = self.env
+        manager = RecorderManager(env.cfg.recorders, env)
+        self.assertNotIn("stepping_gait_stats", make_stepping_stones_env_cfg(play=True).recorders)
+
+        def reset_batch(phases, ids):
+            self.gait.phase[ids] = torch.tensor(phases)
+            self.gait.completed[ids] = self.gait.phase[ids].float()
+            self.gait.left_rear_early_on_fourth[ids] = self.gait.phase[ids] == 4
+            env.extras = {"log": {}}
+            manager.record_pre_reset(ids)
+            self.gait.reset(ids)
+            env.extras["log"]["Episode_Metrics/stepping_gait_completed_steps"] = torch.tensor(phases).float().mean()
+            manager.record_post_reset(ids)
+            return env.extras["log"]
+
+        single = reset_batch([4], torch.tensor([0]))
+        multiple = reset_batch([0, 5], torch.tensor([0, 1]))
+
+        def logged_mean(metric):
+            key = f"Episode_Metrics/stepping_gait_{metric}"
+            return torch.cat([single[key], multiple[key]]).mean()
+
+        torch.testing.assert_close(logged_mean("phase"), torch.tensor(3.))
+        torch.testing.assert_close(logged_mean("completed_steps"), torch.tensor(3.))
+        torch.testing.assert_close(logged_mean("reached_step_4"), torch.tensor(2. / 3.))
+        torch.testing.assert_close(logged_mean("left_rear_early_step_4"), torch.tensor(1. / 3.))
+        torch.testing.assert_close(logged_mean("reached_step_5"), torch.tensor(2. / 3.))
+        torch.testing.assert_close(logged_mean("completed_step_5"), torch.tensor(1. / 3.))
+        env.extras = {"log": {}}
+        manager.record_post_reset(torch.arange(2))
+        self.assertEqual(env.extras["log"], {})
+
     def test_leg_clearance_also_detects_two_rear_feet_overlapping(self):
         robot = self.env.scene["robot"].data
         robot.site_pos_w.copy_(self.pos)
         robot.site_pos_w[:, 3] = robot.site_pos_w[:, 2] + torch.tensor([.02, 0., 0.])
-        robot.body_link_pos_w.copy_(robot.site_pos_w + torch.tensor([0., 0., .3]))
+        robot.body_link_pos_w[:, :4].copy_(robot.site_pos_w + torch.tensor([0., 0., .3]))
         self.assertTrue((mdp.stepping_leg_clearance_penalty(self.env, clearance=.05) > .1).all())
 
     def test_task_observation_columns_extend_actor_and_critic_at_the_end(self):
@@ -899,6 +1192,141 @@ class FixedGaitIntegrationTests(unittest.TestCase):
         self.assertFalse(self.gait.left_front_rear_transfer_lost_support[0])
         self.tick(4)
         torch.testing.assert_close(mdp.forward_velocity_reward(self.env), torch.ones(2))
+
+    def test_early_hind_lift_penalty_and_velocity_gate_in_the_active_two_stone_course(self):
+        for _ in range(2):
+            self.swing()
+        self.assertEqual(self.gait.destinations(self.state["active_count"])[0].tolist(), [EXIT, HOLD, HOLD, HOLD])
+        robot = self.env.scene["robot"].data
+        robot.root_link_lin_vel_w[:, 0] = .25
+        self.found[:, 0] = False
+        self.pos[:, 0, 2] = .27
+        self.tick(8)
+        torch.testing.assert_close(mdp.forward_velocity_reward(self.env), torch.ones(2))
+        self.found[0, 3] = False
+        self.tick(4)
+        torch.testing.assert_close(mdp.forward_velocity_reward(self.env), torch.tensor([0., 1.]))
+        name = "stepping_gait_early_hind_lift"
+        manager = RewardManager({name: self.env.cfg.rewards[name]}, self.env)
+        torch.testing.assert_close(manager.compute(.02), torch.tensor([-3., 0.]))
+        robot.root_link_lin_vel_w[0, 0] = -.125
+        torch.testing.assert_close(mdp.forward_velocity_reward(self.env), torch.tensor([-1.25, 1.]))
+
+    def test_left_rear_early_departure_during_right_rear_transfer_is_penalized_at_both_angles(self):
+        for _ in range(3):
+            self.swing()
+        self.assertEqual(self.gait.destinations(self.state["active_count"])[:, 3].tolist(), [2, 2])
+        pitch = self.env.scene["robot"].data.joint_pos[:, self.state["right_rear_hip_pitch_id"]]
+        pitch[:] = torch.tensor([math.radians(10), math.radians(20)])
+        self.found[:, 3] = False
+        self.pos[:, 3, 2] = .27
+        self.found[:, 2] = False
+        self.pos[:, 2, 2] = .27
+        self.tick(3)
+        torch.testing.assert_close(self.gait.pulses["left_rear_before_backswing"], torch.zeros(2))
+        self.tick(1)
+        name = "stepping_gait_left_rear_before_backswing"
+        manager = RewardManager({name: self.env.cfg.rewards[name]}, self.env)
+        torch.testing.assert_close(manager.compute(.02), torch.tensor([-100., -100.]))
+        self.assertTrue(self.gait.left_rear_early_on_fourth.all())
+        pitch[:] = math.radians(20)
+        self.tick(4)
+        torch.testing.assert_close(manager.compute(.02), torch.zeros(2))
+        self.assertTrue((self.gait.left_rear_early_swing_time > 0).all())
+        self.pos[:, 2, 2] = .20
+        self.found[:, 2] = True
+        self.tick(4)
+        self.assertFalse((self.gait.left_rear_early_swing_time > 0).any())
+
+    def test_second_step_allows_left_rear_to_swing_with_right_rear_on_entry(self):
+        self.swing()
+        pitch = self.env.scene["robot"].data.joint_pos[:, self.state["right_rear_hip_pitch_id"]]
+        pitch[:] = math.radians(10)
+        self.tick(1)
+        self.assertEqual(self.gait.phase.tolist(), [1, 1])
+        self.assertTrue(self.gait.swing_mask(self.state["active_count"])[:, 2].all())
+        moving = self.gait.destinations(self.state["active_count"]) != HOLD
+        targets = self.gait.targets.clone()
+        self.found[moving] = False
+        self.pos[..., 2].masked_fill_(moving, .27)
+        self.tick(11)
+        name = "stepping_gait_left_rear_before_backswing"
+        manager = RewardManager({name: self.env.cfg.rewards[name]}, self.env)
+        torch.testing.assert_close(manager.compute(.02), torch.zeros(2))
+        self.pos[moving] = targets[moving]
+        self.found[moving] = True
+        self.tick(16)
+        self.assertEqual(self.gait.phase.tolist(), [2, 2])
+
+    def test_fourth_step_ground_failure_settles_only_pending_early_left_rear_penalty(self):
+        for _ in range(3):
+            self.swing()
+        self.assertEqual(self.gait.phase.tolist(), [3, 3])
+        self.found[:, 3] = False
+        self.pos[:, 3, 2] = .27
+        self.tick(4)
+        self.found[0, 2] = False
+        self.pos[0, 2, 2] = .27
+        self.pos[1, 3, 2] = 0.0
+        self.found[1, 3] = True
+        self.tick(1)
+        name = "stepping_gait_left_rear_before_backswing"
+        manager = RewardManager({name: self.env.cfg.rewards[name]}, self.env)
+        torch.testing.assert_close(manager.compute(.02), torch.zeros(2))
+        self.pos[0, 2, 2] = 0.0
+        self.found[0, 2] = True
+        self.tick(3)
+        self.assertTrue(mdp.stepping_failed(self.env).all())
+        torch.testing.assert_close(self.gait.left_rear_early_swing_time, torch.tensor([.01, 0.]))
+        torch.testing.assert_close(self.gait.pulses["left_rear_before_backswing"], torch.zeros(2))
+        torch.testing.assert_close(manager.compute(.02), torch.tensor([-100., 0.]))
+        self.env.extras = {"log": {}}
+        recorder = RecorderManager(self.env.cfg.recorders, self.env)
+        ids = torch.arange(2)
+        recorder.record_pre_reset(ids)
+        self.gait.reset(ids)
+        recorder.record_post_reset(ids)
+        torch.testing.assert_close(
+            self.env.extras["log"]["Episode_Metrics/stepping_gait_left_rear_early_step_4"], torch.tensor([1., 0.])
+        )
+
+    def test_left_rear_early_exit_swing_cannot_complete_after_right_rear_backswing(self):
+        for _ in range(4):
+            self.swing()
+        pitch = self.env.scene["robot"].data.joint_pos[:, self.state["right_rear_hip_pitch_id"]]
+        pitch[0] = math.radians(10)
+        self.tick(1)
+        targets = self.gait.targets.clone()
+        moving = self.gait.destinations(self.state["active_count"]) != HOLD
+        self.assertEqual(self.gait.swing_mask(self.state["active_count"])[:, 2].tolist(), [False, True])
+        self.pos[moving] = targets[moving]
+        self.pos[..., 2].masked_fill_(moving, .27)
+        self.found[moving] = False
+        self.tick(4)
+        pitch[0] = math.radians(20)
+        pitch[1] = math.radians(10)
+        self.tick(4)
+        self.pos[moving] = targets[moving]
+        self.found[moving] = True
+        self.tick(20)
+        self.assertFalse(self.gait.correct_landing[0, 2].item())
+        self.assertEqual(self.gait.phase.tolist(), [4, 5])
+
+    def test_left_rear_cannot_start_if_right_rear_loses_support_after_touchdown(self):
+        for _ in range(4):
+            self.swing()
+        self.assertEqual(self.gait.phase.tolist(), [4, 4])
+        force = self.env.scene["stepping_foot_contact"].data.force
+        force[0, 3, 0] = 6.0
+        self.tick(1)
+        self.assertEqual(self.gait.swing_mask(self.state["active_count"])[:, 2].tolist(), [False, True])
+        self.found[0, 2] = False
+        self.pos[0, 2, 2] = .27
+        self.tick(1)
+        force[0, 3, 0] = 10.0
+        self.tick(3)
+        self.assertEqual(self.gait.pulses["left_rear_before_backswing"].tolist(), [1.0, 0.0])
+        self.assertFalse(self.gait.left_rear_early_on_fourth.any())
 
     def test_body_stall_cost_ramps_and_body_rocking_cannot_restart_grace(self):
         term = self.env.cfg.rewards["stepping_body_stall"]

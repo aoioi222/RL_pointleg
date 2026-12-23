@@ -290,7 +290,7 @@ class SlipConfigTests(unittest.TestCase):
         self.assertEqual(cfg.actions, flat.actions)
         self.assertEqual(cfg.observations, flat.observations)
         self.assertEqual(load_rl_cfg("PointLeg-HighStep-v0").algorithm, load_rl_cfg("PointLeg-Flat-v0").algorithm)
-        for other in ("PointLeg-Flat-v0", "PointLeg-Elevation-v0", "PointLeg-Jump-v0"):
+        for other in ("PointLeg-Flat-v0", "PointLeg-Elevation-v0"):
             self.assertNotEqual(load_env_cfg(other).rewards.get("feet_slip"), cfg.rewards["feet_slip"])
 
 

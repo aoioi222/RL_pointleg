@@ -8,6 +8,31 @@
 
 ### 训练入口与模块分工
 
+所有已启用的点足任务在训练和回放时都接受 `--hardness_final True`。省略或传入 `False` 保持原行为。[训练命令生成器](tools/训练命令生成器.html) 可分别勾选「只训练各地形当前已解锁的最高等级」和「只回放最高难度」。
+
+- `train` 保留各类地形的分配比例。每次重置直接使用该类地形当前已解锁的最高档，失败不降档。解锁后，正在运行的环境完成本回合再切换。梅花桩从二桩开始，当前最高档最近 256 回合成功率达到 80% 后依次升到四桩、六桩。
+- `play` 从首次回放开始就固定在最终难度，每次重置仍为最终难度。具体场景见下表。
+
+```powershell
+uv run --locked --no-sync pointleg train PointLeg-SteppingStones-v0 --hardness_final True
+uv run --locked --no-sync pointleg play PointLeg-SteppingStones-v0 --hardness_final True --num-envs 1 --viewer native --checkpoint-file '模型完整路径'
+```
+
+续训需要再次传入 `--hardness_final True`。若检查点保存了兼容的课程进度，首回合即使用已恢复的等级。未记录上限的旧崎岖、轮胎、匍匐或梅花桩检查点从任务初始解锁等级开始。梅花桩旧开关 `--competition-six` 和 `--competition-six-curriculum` 已停用。
+
+| 任务 | 最高难度回放 |
+|---|---|
+| SteppingStones | 比赛六桩，桩面 20 cm，边缘间隙 10 cm |
+| Stairs、Slope | 分别为单级 12 cm 的上下楼梯、20° 的上下坡，使用 `--num-envs 2` 可同时看两个方向 |
+| Elevation | 只选上述四种障碍，使用 `--num-envs 4` 可同时看全 |
+| Jump | 只跳带墙场景，平台高 20 cm，间距 36 cm，墙高出平台 30 cm |
+| Rough、RoughMixed | 全图最大起伏和凸块幅度，RoughMixed 只用带 15.2 cm 栏杆的地形 |
+| Crawl | 只用净空 24 cm 的低杆 |
+| TireArray | 保持原回放的全高 16.5 cm、两列四排轮胎 |
+| Flat、HighStep | 只有平地，场景不变 |
+
+最高难度回放只固定地形难度，任务原有的起步位置、速度和方向仍可变化。
+
 点足包位于 `src/pointleg/`，通过 `pyproject.toml` 的 `mjlab.tasks` 插件入口自动注册任务。执行 `uv sync --locked` 安装后，使用 `uv run --locked pointleg` 或 `python -m pointleg.run` 启动；入口为 [`src/pointleg/run.py`](src/pointleg/run.py)，不再动态构造包或修改模块搜索路径。项目发行名、导入包名、任务插件名和命令名统一为 `pointleg`。
 
 | 模块 | 当前职责 |
@@ -31,7 +56,9 @@
 | `PointLeg-StairsDown-v0` | 仅下台阶，单级120 mm | 已启用，待训练与验收 | `pointleg_stairs_down` |
 | `PointLeg-SlopeUp-v0` | 仅上坡，约6.67～20°课程 | 已启用，待训练与验收 | `pointleg_slope_up` |
 | `PointLeg-SlopeDown-v0` | 仅下坡，约6.67～20°课程 | 已启用，待训练与验收 | `pointleg_slope_down` |
-| `PointLeg-Rough-v0` | 通用崎岖迁移训练：平地、连续起伏、Perlin 起伏和低矮凸块 | 已启用，正在训练与验收 | `pointleg_rough` |
+| `PointLeg-Rough-v0` | 随机起伏与低矮凸块 | 已启用 | `pointleg_rough` |
+| `PointLeg-RoughMixed-v0` | [普通崎岖 25%、带栏崎岖 75%](docs/ROUGH_MIXED_TRAINING.md) | 已启用，待策略验收 | `pointleg_rough` |
+| `PointLeg-TireArray-v0` | [两列四排可移动轮胎，局部压缩与回弹](docs/TIRE_ARRAY_TRAINING.md) | 已启用，待标定与策略验收 | `pointleg_tire_array` |
 | `PointLeg-Bridge-v0` | 单木桥平衡与完整通行 | 占位，未启用 | `pointleg_bridge` |
 | `PointLeg-SteppingStones-v0` | 梅花桩精准踏点与全部桩顶接触覆盖 | 已启用，待正式训练与验收 | `pointleg_stepping_stones` |
 | `PointLeg-Crawl-v0` | 低姿通过，后续扩展比赛限高框架 | 已启用，已有基础环境 | `pointleg_crawl` |
@@ -55,14 +82,10 @@ uv run --locked pointleg list
 uv run --locked pointleg train PointLeg-Flat-v0
 uv run --locked pointleg train PointLeg-Rough-v0
 uv run --locked pointleg train PointLeg-Crawl-v0
-uv run --locked pointleg play PointLeg-Rough-v0 --checkpoint "模型文件路径"
+uv run --locked pointleg play PointLeg-Rough-v0 --checkpoint-file "模型文件路径"
 uv run --locked --no-sync pointleg evaluate PointLeg-Rough-v0 --checkpoint-file "模型文件路径" --profile nominal --episodes-per-case 100 --output artifacts\rough_nominal.json
 uv run --locked --no-sync pointleg evaluate PointLeg-Rough-v0 --checkpoint-file "模型文件路径" --profile robust --episodes-per-case 100 --output artifacts\rough_robust.json
 ```
-
-### Google Colab
-
-在 Colab 中运行项目时，打开 `notebooks/colab_pointleg.ipynb` 并按单元顺序执行。Notebook 会克隆本仓库、安装锁定依赖、检查 GPU 和任务注册；训练默认关闭，确认任务与资源配置后再将 `START_TRAINING` 改为 `True`。训练日志默认可保存到 Google Drive，模型检查点需由用户自行提供。
 
 回放或评估前将 `模型文件路径` 替换为与该点足任务匹配的 checkpoint。评估报告记录检查点 SHA256、固定种子、地形类型和等级、指令、成功率、终止原因、速度误差、有效进度、足滑、接触过载和能耗。`nominal` 使用确定性环境，验收线为 90%；`robust` 保留物理随机化，验收线为 80%。已激活项目环境时，可用 `pointleg` 或 `python -m pointleg.run` 替代 `uv run --locked pointleg`。`list` 同时列出已注册任务和标有“占位，未启用”的预留任务；对占位任务执行 `train` 或 `play` 会提示对应开发入口并退出。完整回归测试命令为 `uv run --locked --no-sync python -m unittest discover -v`。
 

@@ -1,5 +1,520 @@
 # 调整与验证记录
 
+## 2026-12-23 Sim2Sim 键盘模式与 J 高墙触发反馈
+
+用户反馈 J 无法触发高墙策略，要求 Esc 在 Sim2Sim 控制和 MuJoCo 原生快捷键之间循环切换。此前点足交互入口使用全局监听，Sim2Sim 按键同时传给 viewer，且每帧强制覆盖几何显示组。现在默认 MuJoCo 模式，Esc 进入或退出 Sim2Sim 模式；Windows 下通过 `input_dev/keyboard_mode.py` 的 Win32 事件过滤，在本进程窗口焦点内拦截由 Sim2Sim 接管的按键，其他键交回 viewer，键盘事件队列在控制线程处理。Esc、J、P、R、空格及策略/出生点切换抑制重复触发，方向键和 Q/E 保留连续调速。退出模式保留已下发的速度命令；原生模式允许 viewer 控制相机，几何显示组只在窗口初始化时设定。非 Windows 平台仅提供模式门控，未实现原生事件的选择性拦截。
+
+`pointleg_sim2sim.py` 的 J 明确输出高墙请求或场景不可用，`wall_v22.py` 补充对齐阻塞的距离/横偏/航向值、进入助跑和跳跃策略的提示。现有平地槽 1、过渡、对齐门槛和策略网络保持原值。同步本目录 README、训练命令生成器提示及键位记忆。验证：`.venv\Scripts\python.exe -B -m unittest sim2sim_all_work.tests.test_keyboard_mode -v` 5 项通过（含模拟 Win32 窗口焦点和事件抑制）；`node --test tools/tests/command_generator.test.cjs` 6 项通过；4 个修改/新增 Python 文件 AST 解析通过；`wall_v22.load_wall()` 离线加载 `high_wall_v22_29999.pt` 通过，输入/输出 47/12。未启动真实 GUI、物理仿真或训练，原生键盘冲突的实际窗口及起跳行为待交互验收。重新启动 Sim2Sim 生效。
+
+## 2026-12-15 移除旧 Sim2Sim 目录
+
+用户要求检查并删除旧 `sim2sim/`。检查旧目录差异及可执行代码的引用，旧版差异文件已归档，`model_0.pt` 与 `logs/rsl_rl/pointleg_stepping_stones/node2_pretrained/model_0.pt` 均为 SHA256 `16894aa47be1383d5d7d85f634fd6a654639ebe3d9ee9fba8380d0fd3d691f51`。旧目录移入 Windows 回收站，`sim2sim_all_work/` 保留；未运行物理仿真。
+
+## 2026-12-15 修正统一目录的剩余入口
+
+命令生成器 `withDeps('sim2sim')` 改为 `withDeps('sim2sim_all_work')`，使生成命令加载统一目录 requirements；路线实验脚本的检查入口和默认输出目录从旧 `sim2sim` 迁到 `sim2sim_all_work`，检查入口使用工程绝对路径。只做路径和语法检查，未执行仿真。
+
+## 2026-12-15 统一 Sim2Sim 点足与 S2 入口
+
+统一使用 `sim2sim_all_work`，命令生成器内点足零动作、单模型、多策略、ONNX、S2 和工具入口改为该目录。对应单元测试导入、测试发现目录、梅花桩场景路径同步迁移。修正 all_work 点足多策略仍读取旧模型目录的问题；参考模型也使用副本编译，覆盖已挂接子模型场景。旧版梅花桩 replay 和对应测试并入 all_work，恢复终点保持、实际失败原因及诊断，同时保留原 all_work 四个起步 trace 字段；覆盖前四份 all_work 文件已备份。检查包括 S2 模拟状态机 6 项、模型挂接及终点状态 5 项、梅花桩对齐/净空/起步 85 项通过，两个 CLI 的 help 均可显示；统一目录槽位 1–7 文件存在，跳跃权重不存在。S2 自动流程对未验证触发策略仍显式阻塞，不能视为完整比赛已通过。未运行物理仿真或训练。
+
+## 2026-12-15 两套 Sim2Sim 差异归档
+
+`sim2sim` 的 pointleg、stepping replay、回归测试及 README 复制到 `archive/sim2sim_20261215/`，四项 SHA256 和原文件一致。旧 main 与 all_work 的 wheelleg_manual、旧 model_0 与 node2_pretrained 的对应文件分别哈希一致。all_work 将 headless 的时间驱动 while 改为 `ceil(duration/control_dt)` 固定步数，并在完成信息显示执行的控制时长，避免期间仿真时间被重置造成循环不结束。两套 replay 仍有固定步态、起步、触地、终点失败和 trace 差异，不能简单互相覆盖。命令生成器及训练测试仍引用旧目录；旧目录暂保留。未运行物理仿真或训练。
+
+## 2026-12-14 移除跳跃训练并保留回放
+
+用户要求本机不再训练跳跃，并明确保留 Sim2Sim 和实机接口。删除 Jump 专用训练配置、地形、MDP、训练器、评估器和专项测试，移除任务注册、训练、回放训练环境、评估及迁移入口；Sim2Sim 保留跳跃触发、策略切换和 ONNX 契约。Sim2Sim 因训练注册移除，采用平地环境与高程策略网络作为推理配置：从修改前保留的 Python 字节码核对原 Jump 与 Flat 的 Actor 观测项、动作、机器人、MuJoCo 配置相同，步频相同，Flat 与 Elevation 的 Actor 网络配置相同。未验证实际策略回放。
+
+原有 stairs.py 和 slope.py 为 GB18030，导致 Python 以 UTF-8 加载时报错；已无损转成 UTF-8。执行点足训练、回放配置和高程对齐单元检查 21 项通过，命令生成器 5 项通过；推理配置映射、模型契约和触发时钟样本对照通过。未运行物理仿真、训练或实机。删除任务不改变正在运行的进程，需重启后生效。历史检查点未删除；高程模块内部旧跳跃分支暂时保留。
+
+## 2026-12-13 梅花桩起步姿态正则与分桩统计
+
+在 train_3 第 7934 至 8233 轮，起步四足合规时长均值只有 0.00446 s，左前首桩确认与双前足有效进展为零。旧饱和损失已从首 300 轮 1.006 降至 0.081，仍未学会稳定起步。
+
+PointLeg-SteppingStones-v0 保留起步零指令、stage=2 的 Actor 均值饱和正则（阈值 3，系数 0.01）。在相同样本上增加 0.05 × mean(max(|μ|−0.2, 0)²)，分母为整个小批次的动作元素数，非起步样本贡献为零。默认关节位置偏置下，0.2 对应髋外展 0.025 rad、其余关节 0.05 rad。该项仅影响更新梯度，未强制锁定动作，也未改变 44 项奖励、起步资格、通关标准、探索分布结构或 105/381/12 接口。
+
+Loss/startup_posture 记录未加权起步姿态正则。Curriculum/stepping_stone_levels/ 下的 episodes_2、wins_2、episodes_4、wins_4、episodes_6、wins_6 按升降级前已结束的回合统计，每次启动清零。TensorBoard 记录迭代内的统计均值，区间通过率可用胜场增量除以回合增量估算。分母为零时没有样本。success_rate 仍取最高已开放难度最近 256 个回合，可能沿用检查点中的历史窗口。
+
+入口为 src/pointleg/rsl_rl/runners/stepping_stones_runner.py、src/pointleg/mdp/stepping_stones.py。项目 .venv 运行 python -m unittest pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_stones.SteppingStoneGeometryTests.test_outcomes_use_completed_levels_before_promotion pointleg.tests.test_stepping_stones.SteppingStoneGeometryTests.test_competition_six_gap_promotes_only_after_successes_at_current_cap，首次 26 项通过，旧测试构造器因 fixed_gait 缺失而报错，将该课程测试切换为当前自由步态配置后 27 项全通过。04:07 原 train_3 仍运行，续训排队中，训练效果待核实。
+
+
+## 2026-12-11 回滚至 10:42，保留数值保护
+
+用户要求回滚到当日10:42，随后明确保留数值保护。按本次会话原始成功补丁记录核对，北京时间10:37加入的跨缝下沉惩罚在10:42前已经存在；12:21的终点平衡提前触发与12:40起的数值保护在其后。对12:21的源码和测试补丁逐字反向恢复，取消“双前足上台就计总倾角罚”，恢复只在整理阶段计罚。保留观测项缩放前±100裁剪、已有更严格clip、非有限观测带项名报错、RSL执行动作±10，以及对应数值回归测试。相关当前文档同步恢复，既有历史记录保留。
+
+回滚前5个源码/测试/当前说明文件已备份到 `artifacts/stepping_restore_20261211_1042_keep_numerical_160631/`，`manifest.json` 记录前后SHA256及恢复依据。训练目录10:42已从当前工作区移除，因此还原依据是会话原始补丁时间与内容。未使用Git基线覆盖未跟踪代码。
+
+定向CPU执行数值保护4项、配置3项和原终点平衡2项检查，9项通过。另外用合成CPU接触夹具确认双前足已上台、机身中心线前、总倾角25°时，阶段仍为行进且终点平衡项为零，符合10:42规则。源码核对数值保护三处及跨缝下沉项仍存在。未启动训练、物理仿真，未更改检查点。新进程读取恢复结果。关注源码和实际事件文件已核实的 `Loss/value`、`Policy/mean_std`、`Episode_Reward/action_rate`，同时用 `Episode_Reward/stepping_exit_balance` 核对恢复后的终点阶段扣分。
+
+## 2026-12-11 修复 Sim2Sim 挂接子模型编译错误
+
+用户使用 `uv run --locked --with-requirements sim2sim/requirements.txt python sim2sim/sim2sim.py --task PointLeg-Flat-v0 --scene sim2sim/terrain/scene_terrain.xml --multi-policy --duration 0` 启动时报 `cannot compile child spec if attached by reference to a parent spec`。当前 `_configure_task()` 对已挂接的机器人 `entity.spec` 调用 `compile()`，改为 `copy().compile()`，从独立副本读取参考姿态及限位。MuJoCo 3.12.1 最小 XML 复现原报错并确认副本编译可行。新增定向回归检查，覆盖挂接后重复配置、19 维默认姿态、50 Hz 周期、原 qpos 保持及父模型可继续编译。未启动物理步进、GUI、完整场地回放或训练；重启 Sim2Sim 后生效。无相关 TensorBoard 训练变量。
+
+## 2026-12-11 修复异常动作罚引发的 PPO 数值失效路径
+
+用户报告PPO更新中的 `normal expects all elements of std >= 0.0`。读取最新本地运行 `2026-12-11_12-25-32_train_1`，确认分布为log参数化且采样前裁剪，网络存档39000与39100参数均有限。动作变化平方罚从39043轮出现极端值，39049轮日志约 −1.264e12，统计段最大绝对值约1.762e17；价值损失39120轮达到1.719e31，39121轮NaN。现有日志未记录首个异常观测项，根源中的初始状态扰动仍未定位。
+
+`src/pointleg/config/stepping_stones.py` 给每项Actor/Critic观测设置缩放前±100数值范围，与既有clip取交集，并开启非有限观测项名报错。`src/pointleg/config/rl_cfg.py` 的梅花桩PPO默认 `clip_actions=10.0`，使用现有wrapper把执行动作与动作历史限制为±10，PPO保存原采样动作。保留动作变化奖励公式和权重，避免有限大值平方后形成极端奖励。本次选择的数值保护边界只作用于梅花桩，新进程生效，网络接口兼容。
+
+7项CPU检查通过，覆盖大有限值/无穷裁剪、NaN定位、wrapper执行动作与采样原值、动作平方罚有限、合成105/381维观测上的真实PPO小批量更新和重新采样，以及任务接口配置。另在CPU恢复 `model_39000.pt` 的网络及优化器，使用8环境、4步合成有界观测和2轮优化完成一次更新及采样，两者有限。未启动物理仿真或正式训练。关注核实过的 `Loss/value`、`Loss/surrogate`、`Policy/mean_std` 与 `Episode_Reward/action_rate`。
+
+## 2026-12-11 双前足上台后提前计罚总倾角
+
+用户最新日志在 6.240 s 因 `bad_orientation` 重置，总倾角 63.12°、俯仰 42.63°、前足出口落脚 3/2、左后保护已启动、四足锁定最长仅 5 ms，图片可见明显侧倾。原总倾角 −80/s 只在整理阶段生效，进台尚未满足停车条件时存在反馈空档。
+
+`src/pointleg/mdp/stepping_stones.py` 的 `_collect_exit_settle` 现在在双前足均曾确认出口有效承重后激活 `stepping_exit_balance`，也保留原整理阶段入口。当前子步连续有效承重满 40 ms 可立即启动，随后失撑不会关闭。10° 豁免和25° 满额 −80/s 沿用当前配置。速度、四足锁定和终止规则未改，奖励仍40项。
+
+运行4项定向CPU测试，覆盖中心线前双前足确认当子步启动、后腿悬空仍计罚、前足再失撑仍计罚、侧倾和前倾、弱接触/单足不启动、四桩不启动及原整理阶段，4项通过。未启动训练和物理回放。关注 `Episode_Reward/stepping_exit_balance`、`Episode_Metrics/stepping_body_roll_error_deg`、`Episode_Metrics/stepping_body_pitch_error_deg`，奖励和日志入口已核对。新奖励需新进程续训。
+
+## 2026-12-11 右后 4→6 跨缝提前下落
+
+用户确认回放 `logs/rsl_rl/pointleg_stepping_stones/2026-12-10_17-47-46_train_9/model_39995.pt`，右后从第 4 桩移向第 6 桩，左后保持第 5 桩，双前足已上出口。提供的日志在 5.400 s 由 `stepping_failed` 重置，覆盖 6/6、终点支撑 0100、四足锁定未触发。该日志只包含聚合失败标记，未能唯一确定足端触底、持续低机身或先前大倾角的物理子原因。
+
+新增 `stepping_gap_drop`，每腿最高扣 20/s，四足对称。足底无有效支撑、XY 位于所有实际有效桩面和入口/出口平台之外，低于顶面 1 cm 后，按额外深度除以 5 cm 的平方计罚，6 cm 下沉满额。对纯竖直下落及缝内悬停生效，允许合法落点上方正常落脚，按物理子步积分并保留恢复机会。起步等待豁免。增加逐足下沉时长指标与 `physical_ground_feet/physical_low_body/physical_tilt` 物理失败锁存及日志输出，部分环境重置使用各自的 ids。奖励 39→40，接口 105/381/12。
+
+使用 Conda mjlab Python，运行 `python -B -m unittest pointleg.tests.test_stepping_low_clearance pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest pointleg.tests.test_stepping_free_gait.FootHeightAndBodyProgressTest.test_reset_recomputes_knee_ceiling_from_spawn_geometry_and_clears_pending_credit`，85 项 CPU 检查通过，耗时 47.255 s。验证了右后 4→6、左后第 5 桩、前足出口的合成状态、水平零速度下沉、缝内悬停、触点闪烁、正常第 6 桩/出口下降、有效桩数隔离、逐控制步清零、恢复、具体触底腿及回合重置。未运行该检查点的物理回放或启动训练，新奖励需在新训练进程续训后评价。完整 TensorBoard tag 为 `Episode_Reward/stepping_gap_drop` 和 `Episode_Metrics/stepping_gap_drop_rr_s`，源码已注册，旧事件文件不含此项。
+
+## 2026-12-10 固定六桩 Play 参数
+
+`pointleg play PointLeg-SteppingStones-v0 --competition-six` 支持每次回合固定最终六桩、20 cm 桩面和 10 cm 边缘间隙，关闭等级随机重置。复用训练的比赛预设，通过 `mjlab.scripts.play.run_play` 的可选 `env_cfg` 参数传入完整回放配置。标准检查点、环境数量、viewer 等参数继续走原 Play 解析；其他任务和课程标记给出入口错误。普通 Play 保留原分发。
+
+使用 Conda mjlab Python 执行三项定向 CPU 测试，验证真实命令分发和参数解析、全环境和部分环境多次重置保持六桩、错误任务及课程标记拒绝、普通回放入口。3 项通过。未启动物理仿真、viewer 或训练。本次没有新增 TensorBoard 指标。
+
+## 2026-12-10 更改后的 TensorBoard 指标提示约定
+
+用户要求每次更改后在对话最后附上当前需要注意的 TensorBoard 变量名。此前未明确要求交付末尾固定附带指标，本次将该要求同步到 `AGENTS.md` 和 `MEMORY.md` 的核心约定，适用于本项目后续更改。指标须对应本次更改，使用经源码日志入口或实际事件文件核实的完整 tag，并简要说明观察方向；没有相关指标或尚未记录时明确说明，不能以内部变量名替代日志 tag。
+
+本次仅更新项目约定和记忆，核对文档内容，未修改训练代码、参数、日志或检查点，未运行测试、仿真或训练，无需重启训练进程。
+
+## 2026-12-04 提高起步右前角度惩罚
+
+`PointLeg-SteppingStones-v0` 的 `stepping_startup_right_front_pose` 权重从 −40 调到 −60，使前 0.50 s 内单关节偏离起始角度 10° 时从扣 20 分/秒增加到 30 分/秒。已经核对权重、计算式及定向单测中的期望值。此次为数值调整，未运行测试或训练。新训练进程读取该参数。
+
+## 2026-12-04 起步右前角度惩罚
+
+奖励 `stepping_startup_right_front_pose` 在前 0.50 s 逐物理子步惩罚右前髋摆和膝关节偏离各自的重置角度。重置参考取每个环境的 `default_joint_pos`，当前对应 0.745 rad 和 −1.396 rad。每个关节的角度误差按 10° 归一化，令平方误差为 `u`，每秒扣 `40 × u/(1+u)` 分。偏差为零时无扣分，单关节偏差 10° 时扣 20 分/秒，两个关节分别累计。0.50 s 后停止计罚，仍由策略从首帧生成动作。
+
+`collect_stepping_stones_substep` 使用同一个起步窗口计时，`startup_right_front_pose_penalty` 按控制步结算。梅花桩当前共 31 项奖励。动作及观测接口维持 105/381/12，已有自由步态检查点可用新进程续训。使用 Conda `mjlab` 的 Python，令 `PYTHONPATH` 指向本仓库的 `src`、`mjlab/src` 和项目根，执行 `python -B -m unittest pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest -q`，26 项通过。验证了双关节使用重置角度、其他腿角度无影响、按物理子步结算和恰好在 0.50 s 后归零。未启动训练或物理仿真。
+
+## 2026-12-04 撤掉固定站姿动作接管
+
+用户要求训练覆盖完整起步。删除 `startup_stand_s` 和动作屏蔽，恢复 Actor 和 Critic 的上一策略动作，不改变输入和输出列顺序及 105/381/12 接口。前 0.50 s 速度指令为零，策略从首个控制步生成全部 12 维关节动作。动作走原有的执行器延迟、低通滤波和关节限位。环境按逐足合法承重和足端位移计算起步惩罚。0.50 s 到时即恢复前进指令，左前在 1 号桩、右前在入口台共同有效承重 40 ms 后完成首步交接，干净交接每回合 +2。右前抢先落桩仍不计覆盖、足端前进或跟步收益。
+
+原自由步态检查点可在新进程加载续训。此前固定站姿载荷实测只作为出生姿态的物理基线。本轮未启动物理仿真、训练或回放。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_free_gait pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_leg_follow -q`，176 项通过（81.940 s）。验证首个策略动作按 0–2 步执行器延迟抵达关节目标、部分环境重置后仍接收新策略动作、Actor 和 Critic 读取原动作、起步窗口结束后全程静止会触发 2.5 s 停滞终止。未运行物理仿真、PPO 或策略回放。
+
+## 2026-12-04 起步站姿控制和合法首步计分
+
+梅花桩前 0.50 s 固定默认关节目标并给零速度指令。等待按时间结束，延迟队列和低通滤波从零增量接管策略动作。左前从入口到 1 号桩，与仍在入口的右前共同有效承重 40 ms 才放行右前。干净交接每回合奖励 +2。右前提前离开可返回入口恢复交接，但该回合失去这笔奖励，抢先落足不能刷新覆盖、足端前进或跟步收益。
+
+`mdp/lowpass_actions.py` 在延迟队列之前屏蔽策略增量；`mdp/stepping_stones.py` 在物理子步内确认双前足交接；`config/stepping_stones.py` 为该任务接入第 30 项奖励及分足载荷和时序指标；`sim2sim/stepping_stones_replay.py` 对齐首步覆盖与 CSV。保留 105/381/12 接口和周四回滚快照。旧的自由步态检查点可在新进程续训。
+
+训练配置 `PointLeg-SteppingStones-v0`，`ManagerBasedRlEnv`，CUDA 单环境，种子 42，关闭自动重置。连续发送 25 次全 1 的 12 维动作，每步 20 ms。动作入口实际放行幅值全程为零，采集 100 个 5 ms 物理子步。入口顶面平均法向力按左前、右前、左后、右后为 38.62、34.48、50.08、52.79 N；末 100 ms 平均为 27.78、23.41、66.43、70.18 N。四足从 35 ms 起同时有效承重，到 500 ms 累计 470 ms。右前在最后一个子步为 21.82 N。该测量覆盖一个出生样本的固定站姿，各足满足 8 N 的时间与载荷由接触传感器逐步读取。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_free_gait pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_leg_follow -q`，175 项通过（88.699 s）。覆盖实际执行目标、跨环境独立重置、延迟队列、同一子步抢步、违规恢复、禁止提前落脚记分、静止及正常交接的一次性计分。未启动 PPO 训练或整程策略回放。
+
+## 2026-12-04 启动部分回滚至周四 15:51
+
+用户报告新起步规则收敛到静止，要求仅回滚启动。以 2026-12-03 15:51（北京时间）为基准，使用原文件更改记录反向恢复当日 19:51–20:00 的连续承重放行、三足等待和短课程首步前置改动，以及 22:45 的起步失败差额结算。恢复按回合计时满 0.50 s 放行、每违规腿 140 分/秒且右前额外 40 分/秒、每事件 20 分，以及随后只有右前等待左前首桩。2.5 s 的新增起步等待终止撤回。六桩按机身中心触发整理、整理双向扣分和失撑扣分继续使用当前实现。
+
+7 个相关源码和测试文件的回滚前备份位于 `artifacts/stepping_startup_before_rollback_20261204_120649_337/`，15:51 启动复原版在其 `restored_20261203_1551/` 子目录。两份均与各自复制来源逐文件校验哈希。源码与原始反向补丁重建结果相符，148 项 CPU 单测通过。未启动训练或物理回放。
+
+## 2026-12-03 起步失败差额结算
+
+`train_16` 最近 100 个迭代记录的平均回合约 0.165 s，只有 `stepping_failed` 项触发，首步确认率为 0。原四足起步项不断累计失撑罚分，提前物理失败只另扣 50 分，存在提前失败止损的激励。现在起步项仍按原逐腿费率和每事件 20 分计费，累计最多扣 160 分。未放行就结束时结算到 200 分减有效支撑抵扣，已支付的累计代价只计一次。每腿合规承重 0.50 s 可抵最多 10 分。起步未放行的物理失败与超时用同一笔 100 分终止代价，完成起步后继续按原终止类型结算。
+
+四足连续支撑门槛、左前首桩规则和 105/381/12 接口沿用现有设置。148 项 CPU 单测通过，未启动训练或物理回放。
+
+## 2026-12-03 连续四足起步与左前首步
+
+`mdp/startup_hold.py` 由回合时钟满 0.50 s 放行改为入口台四足有效承重、足底位移合规连续满 0.50 s 后放行。违规则重新计连续时间，罚分仍为 140 分/秒/腿、右前 180 分/秒、每事件 20 分。训练等待达到 2.5 s 走已有停滞终止。 `mdp/stepping_stones.py` 中起步后要求左前在 1 号桩且其他三足在入口台连续 40 ms 才确认首步，此时以前的抢步罚分按每腿 60 分/秒和每事件 20 分结算。覆盖、足端前进与跟步反馈拒绝提前上桩，二、四桩的出口到达记录亦须左前首步已确认。自由步态 Sim2Sim 共用起步和首步逻辑，接口仍为 105/381/12。
+
+起步、自由步态和终点 144 项 CPU 单测通过。补齐二、四桩出口记录的先决条件后，终点 29 项 CPU 单测复测通过。未启动训练或物理回放。
+
+## 2026-12-03 六桩出口以机身中心触发停稳
+
+用户反馈逐足到达记录未凑齐时策略继续前进。六桩自由步态现以机身 `base_link` 世界 XY 达到出口台中心线、横向投影在台宽内时锁存整理，入口无需逐足承重记录或全桩覆盖。训练按各环境地形原点计算出口 XY，Sim2Sim 采用实际出口 geom 顶面中心与赛道方向，整理后停止记新的桩覆盖。整理期间继续使用 −40 分/米双向移动及零指令 0.20 s 后逐腿 −20 分/秒失撑代价。全桩覆盖、四足有效承重、倾角和速度阈值连续 1 s 仍为成功条件。二、四桩规则与 105/381/12 接口保持。
+
+起步、终点及自由步态 CPU 单测 148 项通过。未启动正式训练或物理回放。
+
+## 2026-12-03 六桩终点前后移动扣分
+
+用户反馈零指令后仍会前进。前向速度奖励原有行进阶段门槛，机身进度和支撑相后移项原会返回切入终点时同一控制步的累计分。现从结算阶段关闭这两项。六桩收到终点零指令后，按赛道纵向速度绝对值逐物理子步积分，前后移动各扣 40 分/米，立即生效。终点失撑仍在 0.20 s 后按每腿 20 分/秒扣分。奖励配置为 29 项，观测和动作接口为 105/381/12。
+
+起步、终点和自由步态 CPU 单测 147 项通过。未启动训练或实际回放，停稳效果需在采用新奖励的策略上验证。
+
+## 2026-12-03 起步逐腿加罚和六桩终点宽限
+
+`PointLeg-SteppingStones-v0` 的起步零指令窗口为 0.50 s。按用户要求，`config/stepping_stones.py` 与 `mdp/stepping_stones.py` 将每腿持续扣分从 120 提高至 140 分/秒，右前按实际违规时长再扣 40 分/秒，事件各扣 20 分。六桩终点缺支撑由立即扣 4 分/秒/腿调整为零指令生效满 0.20 s 后扣 20 分/秒/腿。整理时长和实际使用零指令的物理子步数独立记录。新进程可从原自由步态检查点续训，策略接口为 105/381/12。
+
+起步、终点和自由步态三组 CPU 单测 145 项全部通过。核对了首个计费子步、逐腿叠加、事件去重、恢复承重和回合重置。未运行物理回放或训练，六桩成功率待实测。
+
+## 回滚 train_13 的两项起步改动
+
+用户要求撤回上一轮起步加罚和右前交接调整。 `config/stepping_stones.py` 的四足支撑持续权重从 −140 恢复 −120，参数恢复 20/120，仍是每次事件扣 20 分。 `mdp/stepping_stones.py:LeftFrontFirstStoneSupport` 恢复首次承重宽限最多 100 ms、主动位移结束宽限、左前首桩确认子步先解除等待的 train_12 顺序。训练和 Sim2Sim 恢复传入右前足底参考位置，测试恢复原有边界及重置断言。回滚作用于源码，后续训练新进程采用。
+
+起步、自由步态和终点共 144 项 CPU 单测通过（50.988 s）。未运行物理回放或启动训练。
+
+## 2026-12-02 起步失撑加罚与右前交接
+
+梅花桩起步前 0.50 s 的四足支撑持续罚分由每腿 −120/s 调至 −140/s，单次事件仍扣 20 分。右前等待左前首桩期间从起步结束的第一个物理子步开始检查入口台承重，取消第二次 100 ms 宽限。左前首桩承重满 40 ms 的子步先检查右前失撑，再解除约束，同一子步抢拍仍计罚。已触发的违规仍等右前有效承重满 40 ms 才清除，右前项保持 −60/s 加每次 −20。训练和自由步态 Sim2Sim 使用同一个守卫。已保存的 train_12 配置仍是 −120/s，后续训练新进程采用修改。
+
+定向 CPU 检查运行 test_stepping_startup_hold 和 test_stepping_free_gait，118 项通过（23.186 s）。覆盖起步时长与积分、右前从未承重、左右同子步交接、既有违规延续和恢复、部分重置。用户未指定截图检查点，截图对应的逐帧接触力未验证。
+
+## 2026-12-02 按课程阶段判定终点成功
+
+2、4 桩每足在终点合法顶面连续有效承重 80 ms 后锁存该足到达，四足可先后完成，到齐即成功 +40 并重置，无额外全桩覆盖或停稳门槛。6 桩在四足到达记录齐全时前进指令归零并开始 5 s 整理窗口，保留全桩覆盖要求。成功还需当前四足同时有效承重、倾角 ≤15°、机身线速度 ≤0.10 m/s、角速度 ≤0.30 rad/s、四足球心速度各 ≤0.05 m/s 连续 1 s。失撑、超角或超速清零连续计时，物理失败仍优先。自由步态 Sim2Sim 使用相同判定。
+
+定向 CPU 单测 125 项通过（39.102 s），覆盖逐足 80 ms 到达、首次到齐立即成功、六桩停止指令、速度与接触中断清零、失败优先级及原生回放判定。
+
+按用户指定命令从 train_11/model_15599.pt 续训，512 环境、TensorBoard、2000 轮、run-name=train_12。PowerShell 严格匹配使用单反斜杠。输出目录为 logs/rsl_rl/pointleg_stepping_stones/2026-12-02_17-23-33_train_12，启动输出已出现迭代记录。
+
+## 2026-12-02 接入近似髋展镜像与足端桩列约束
+
+用户先报告髋展角大及画面左前同向旋转，提供 train_11/model_15400.pt；随后明确要求加入髋展大致对称奖励并约束摆动时足端异常外甩。核对保存配置，原 26 项未注册专门髋展或足端桩列项。XML 静态层级与纯几何计算确认四轴均机身 +X，左正/右负分别向外，左右动作独立；修正 robot_cfg.py 内“轴向镜像”的错误注释，不改 XML、机械限位或动作映射。静态审查报告 `artifacts/stepping_abduction_audit_20261202/checks.json` 为改奖励前的证据，未测量截图帧的真实关节角。
+
+`mdp/stepping_stones.py` 增加 hip_abduction_symmetry_errors 和带容差的纯代价函数。注册 stepping_hip_abduction_symmetry 权重 −4/s：前后分别 q左+q右，8°免罚，额外 12°按平方至满额，最严重一对整体最多 −4/s。起步、行进和出口整理的活动回合均反馈，允许换重心余量，不强制同步摆腿或前后角度一致。注册 stepping_foot_row_alignment 权重 −4/s：球足世界最低点相对场地原点 Y 与本侧实际桩列比较，4 cm 免罚，额外 8 cm 平方至 12 cm 满额，最严重单足整体最多 −4/s；不以接触、承重或速度开关，空中外甩和接触闪断均不能免除代价，起步等待与出口整理豁免。两项物理子步积分，没有静止正收益或新前向/高度目标。
+
+新增代价、当前分腿/配对误差缓存及回合峰值，控制步清零和回合重置同步，缓存避免分足日志重复计算旋转。训练日志增加髋展配对误差、分足横偏及横滚；Sim2Sim trace 追加四髋角、两误差、四足有符号横偏及横滚共 11 列，共用配对定义。26→28 项奖励，105/381/12 不变，可从该检查点新进程续训；既有起步 0.50 s/−120/s/事件 −20、出口三足收步、最终四足一秒成功、课程和其他权重不变。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_abduction_alignment pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_low_clearance pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_leg_follow pointleg.tests.test_stepping_free_gait -q`，最终 215 项在 37.848 s 内通过，含新 22 项及原成功/出口、低位拖脚、起步和跟步检查。首次检查的两处测试夹具问题（缺入口尺寸、float32 精度）修正后全量重查通过。六文件 AST、收集器参数名、28 项数量和接口核对通过，报告 `artifacts/stepping_abduction_alignment_20261202/checks.json`。未安装依赖、未启动物理仿真、Viser、PPO、正式训练或实际策略回放，未更改模型文件。同步奖励说明、项目入口及相关记忆页，实际效果待新进程续训验收。
+
+## 2026-11-28 实现出口提前收步与有界站稳反馈
+
+用户要求修复上一轮已定位的出口持续行走、末足悬空缺反馈。`src/pointleg/mdp/stepping_stones.py` 增加共享纯函数 early_exit_settle_ready，要求根投影在出口矩形四侧边缘内至少 0.05 m、三足当前连续出口有效承重 80 ms，结合全桩覆盖允许提前进入 stage 3。旧四足当前到齐/四足历史到齐路径保持；新入口只是收步，不是成功。现有 stage 3 指令归零、行进收益和停滞豁免随阶段生效。全覆盖、当前四足有效支撑、总倾角 ≤15°连续 1 s 的成功条件及 +40 不变。
+
+新增 stepping_exit_support −4/s/缺支撑腿，按物理子步累计；新 stepping_exit_stability 重用 exit_stability_reward 入口与脉冲状态，以本回合最长连续合格站稳时长的新增比例奖 +8/完整一秒，合计最多 +8。丢撑或超角清空当前计时，追平以前时长不重奖；不奖励三足悬停。原逐足出口 +2、5 s 整理失败 −100、物理失败优先和起步 0.50 s/−120/s/事件 −20 保持。初始化、控制步清零及回合重置同步新状态。增加提前收步标志、当前出口有效支撑足数、累计缺支撑腿秒数日志和重置文本。
+
+Sim2Sim 自由步态共享安全入口，使用实际 geom 旋转和尺寸变换机身投影；出口计时/到达/计奖记录移入 _record_exit_settle，原固定步态保留原入口。原生增加 early_settle、最长连续站稳与缺支撑诊断，CSV 增加三列，不增加策略观测。24→26 项奖励，Actor/Critic/Action 保持 105/381/12，可从 train_10_2/model_14600.pt 新进程续训，未改检查点或课程。配置收集器保存 exit_approach_margin_m=0.05。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_low_clearance pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_leg_follow pointleg.tests.test_stepping_free_gait -q`，193 项在 46.453 s 内通过，含新增 17 项入口/进度/原生检查和原有成功、失败、起步、跟步及低位移动检查。五文件 AST 与收集器配置参数核对通过，报告 `artifacts/stepping_exit_settle_20261128/checks.json`。仅 CPU 数据/管理器检查，原生未构建物理模型；没有启动物理仿真、Viser、PPO、正式训练或策略回放，不以单测代替行为验收。同步奖励说明、项目入口及各相关记忆页，重启进程采用，实际学习效果待续训。
+
+## 2026-11-28 审查 train_10_2 出口悬足与成功奖励
+
+用户询问出口悬足直至失败是否没有成功奖励。只读核对上一轮检查点 model_14600.pt 对应保存配置、当前成功/命令/奖励结算代码和 ≤14600 的 TensorBoard 标量；成功 +40、逐足出口 +2 均存在，0.50 s 起步与低位移脚新项也已被该轮配置采用。最近 100 条迭代成功和成功奖励均 0，14600 覆盖 0.990196、出口落稳足数均值 2.852941；终点整理进入很少，终止计数以 bad_orientation 为主，停滞及两类超时在该段均 0。未逐帧回放，未确认图片对应回合的受力及具体结束项。
+
+确认当前收步入口需全覆盖和四足当前到齐/四足历史落稳记录齐全，此前持续发前进指令，末足落台只有首次 +2、稳定一秒为稀疏 +40，没有连续补足/站稳反馈。定位为应改进的设计缺口，不宣称是物理验证后的唯一原因；建议提前安全收步并补充有界进度反馈，尚未实施。另按最长 30 s 对日志还原，起步项均值约 −231.32/回合；不同迭代批次的算术均值不冒充全体回合加权均值，终止计数不冒充百分比。报告 `artifacts/stepping_exit_audit_20261128/scalars.json`，同步项目入口及审查/状态页。没有修改训练逻辑或权重、没有运行测试、物理仿真或训练，没有改动检查点和旧日志。
+
+## 2026-11-27 自由步态增加低位移脚惩罚
+
+用户反馈左前从首桩跨向第三桩或出口时右后足低位反复蹭台，给出 `2026-11-27_19-01-25_train_10/model_13099.pt`。读取该训练的 params/env.yaml：支撑相后移 +4/s、跟步 +1/事件、侧碰 −2/s，但没有低位移脚项；起步仍是 0.25 s、−60/s、事件 −10，不含上一轮刚改的 0.50 s、−120/s、事件 −20。仅从配置定位反馈缺口，不声称图片已证明实际受力，也未物理回放。
+
+在 `src/pointleg/mdp/stepping_stones.py` 增加四腿共用纯函数 `low_clearance_motion_cost`：按球足最低点距桩/平台顶面净空低于 0.04 m 的平方缺口，乘以球心世界水平速度从 0.03 到 0.15 m/s 的截断线性比例，输出逐腿 0 至 1 代价。实际球心速度共用足底旋转 site 偏移校正，每个物理子步求和积分。配置增加 `stepping_low_clearance` 权重 −4/s，贴台快速水平移脚每腿最高 −4/s，净空 2 cm 时最高 −1/s；低速噪声、竖直提落及世界静止支撑足不计。与 found/8 N/摆动计时无关，轻擦、闪断、已承重滑动均可计罚；起步四足等待和出口整理豁免。不新增固定步序、抬高奖励、落脚门槛或失败条件。
+
+控制步成本、逐腿回合低位移动计时独立初始化及重置，增加四个 low_clearance_motion 分腿指标。Sim2Sim trace 复用函数并增加右后成本和累计秒数两列；关闭 trace 没有额外诊断计算。23→24 项奖励，Actor/Critic/Action 105/381/12 不变，可新进程续训现有自由步态检查点。其他权重、0.50 s 起步及出口一秒成功逻辑保持，不修改旧模型或旧运行日志。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_low_clearance pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_leg_follow pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait -q`，176 项在 33.078 s 通过，包含 18 项低位移动及集成检查。沙箱内首次运行无法读取基础 Python，批准执行同一 CPU 命令后通过，无环境安装或修复。用现有 Python 做五文件 AST 和收集器参数名核对，报告 `artifacts/stepping_low_clearance_20261127/checks.json`。新项包含判定逻辑，属于应执行定向检查的修改。未启动物理仿真、Viser、PPO、正式训练或实际策略回放，动作改善须续训后验证。同步奖励说明、项目入口和相关记忆页。
+
+## 2026-11-27 前半秒起步失撑惩罚翻倍
+
+用户要求前 0.5 s 失去支撑的惩罚加大。将 `src/pointleg/mdp/startup_hold.py:STARTUP_HOLD_S` 从 0.25 改为 0.50 s，训练收集器显式参数及 Sim2Sim 自由步态默认窗口共用常量，零指令和停滞豁免同步延长。`src/pointleg/config/stepping_stones.py` 中 `stepping_startup_four_foot_hold` 权重 −60→−120，事件参数 10/60→20/120，对应每违规腿 −120/s 加每次事件 −20；单腿连续违规 0.10 s 合计 −32。既有出生首接触 50 ms 豁免、主动移脚立即失去豁免、40 ms 恢复去重均保持；窗口结束后右前等待左前首桩仍为 −60/s 加每次 −20。
+
+已有起步用例的窗口步数 50→100、边界采样 48/52→98/102、积分预期 −10.3/−11.2/−1.2→−20.6/−22.4/−2.4，自由步态夹具同步标记 100 步结束。23 项、105/381/12、成功判定和其他奖励保持。按用户数值调整约定仅核对源码、参数引用和说明，没有运行测试、物理仿真、Viser 或训练，没有修改检查点。此前 158 项通过是改值前证据；需重启训练进程并续训，已有进程不会自动采用。同步奖励说明、项目入口及相关记忆页。
+
+## 2026-11-27 简化终点成功为四足当前支撑及倾角连续一秒
+
+用户反馈到达右台后没有成功重置，而是缓慢前移至静止后失败，要求四足支撑 1 s、倾角 ≤15°就成功；经询问明确保留全桩覆盖。本轮将 `src/pointleg/mdp/stepping_stones.py` 的 EXIT_SETTLE_TIME_S 从 0.50→1.00 s，移除 `_collect_exit_settle` 成功条件中的出生高度 ±6 cm、线速度 ≤0.10 m/s、角速度 ≤0.30 rad/s，仅要求全覆盖后的出口四足当前有效承重、有限且 ≤15°的总倾角，连续 1 s。任一条件中断重计。
+
+当前四足到齐可立即进入整理、归零前进指令，不再需要先等到每足额外 80 ms。为保持原到达后的停止行为，仍允许全覆盖加历史四足各自 80 ms 到齐进入整理，但历史到齐不生成成功，最终计时必须当前四足同时承重。原每足 +2/80 ms 的出口落脚事件未改。成功继续 +40 并由 stepping_succeeded 终止；5 s 整理上限和普通期限同拍成功的优先级保持，触底、机身接触、过低等原物理失败仍优先。没有删除物理失败高度条件。
+
+`sim2sim/stepping_stones_replay.py` 同步到齐逻辑与 1 s 判定，`_body_is_stable` 只检查有限总倾角 ≤15°，删除高度和速度成功门槛对应调用。训练、原生的进度观测均引用新的时长常量。自由步态重置文字补充覆盖数、当前出口支撑四位标记、实际倾角和连续时长，便于验证是否仍缺覆盖/承重。23 项奖励、105/381/12 及权重不变，不修改检查点、课程历史或旧日志；新进程按新成功定义记后续回合。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_leg_follow pointleg.tests.test_stepping_free_gait -q`，158 项在 47.544 s 内通过。新增 CPU 用例验证当前到齐即时停止阶段、精确 1 s、旧高度/速度超门槛不阻止成功、15°边界、中断重计、弱接触/侧碰/小腿借力、全桩覆盖、历史到齐不等于成功；真实 TerminationManager/RewardManager 验证 +40 和成功终止、停滞豁免、成功与整理期限同拍优先、无合格姿态的 5 s 失败、物理失败优先。原生用无模型的模拟数据核对同样时长、覆盖、支撑与倾角。配置签名绑定、CPU 收集器及 AST 通过，报告 `artifacts/stepping_exit_success_20261127/checks.json`。此次包含判定逻辑变更而非单纯数值调整，未运行物理仿真、Viser 或 PPO，没有用测试替代真实策略验收。重启 play 即应用新判定，无需先续训才能生效。同步奖励说明与各项目记忆页。
+
+## 2026-11-27 实现每回合起步前 0.25 秒四足支撑惩罚
+
+用户要求启动前 0.25 s 不迈步、必须四足支撑。本轮按每回合重置后的起步阶段实现，共享类 `src/pointleg/mdp/startup_hold.py:StartupFourFootHold` 使用整数物理子步计时，5 ms 步长恰好 50 步。每足在入口台有效承重（原至少 8 N 足端法向力、同腿小腿竖直力低于 8 N），且相对出生足底水平位移不超过 2 cm、上抬不超过 1 cm，才合规。新增 `stepping_startup_four_foot_hold`，权重 −60/s 按违规腿相加，`early_step_cost_s=10/60` 表示每次事件额外 −10；40 ms 合规恢复才允许下一事件。单腿持续违规 0.10 s 共 −16。
+
+保留原出生足底 2 mm 高度，仅对每腿尚未首次承重阶段给予至多 50 ms 接触建立豁免。首次承重、主动移脚超过 2 cm 或上抬超过 1 cm 均立即结束该腿豁免，不能将主动摆动伪装为出生未接地。重置使用最终根位置、偏航与默认 FK 计算四足世界参考，部分环境独立清空窗口、事件及计时。
+
+`src/pointleg/mdp/stepping_stones.py` 中起步 command 为 0，窗口结束后的控制周期恢复 0.35–0.45 m/s，为不增加观测维度提供明确阶段信号。窗口内暂停正向速度、机身新进展、支撑相后移、桩覆盖及跟步收益，历史机身前沿继续跟踪以防延后补领；跟步仍跟踪摆动，但将所有腿的起步禁止锁存至本次落脚，不能之后补领奖。原右前等待左前首桩的守卫在窗口内暂停、之后继续，避免起步阶段重复规则冲突。
+
+强制等待从机身停滞和全局无有效足端进展计时中排除，低速惩罚的启动渐入扣除实际站立窗口累计时长；普通最长回合仍包含等待。原其余奖励权重、75% 低速门槛、机械模型和结束条件不变。23 项奖励，Actor/Critic/Action 105/381/12，不改变检查点神经网络接口；起步 command 值时序改变，需要新进程续训学习。
+
+Sim2Sim 自由回放共用窗口类，更新零指令、前进收益和守卫诊断的起步语义；旧固定步态指令不变。增加起步失撑腿秒数、事件数、四足合规支撑时长，以及 CSV startup_hold_active/startup_hold_unloaded_s/startup_hold_early_steps。正常回放未开启 trace 也更新起步窗口，避免指令永远为零；窗口完成后原生跳过重复计算。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_leg_follow pointleg.tests.test_stepping_free_gait -q`，143 项在 34.604 s 内通过，涵盖精确时长、四腿独立、接触建立与主动移动、单次事件与恢复去重、部分重置、指令阶段切换、时间积分、收益/停滞暂停、首步守卫和提前摆动不补领。新阶段有独立真实子步夹具，旧自由用例从窗口结束后开始；实际 reset 的四足出生参考也有检查。原生零/恢复指令通过无场景 CPU 接口检查。实际参数签名绑定、CPU 收集器调用、四个生产文件 AST 通过。报告 `artifacts/stepping_startup_hold_20261127/checks.json`：260 ms 时指令约 0.40、累计窗口约 0.25 s、机身停滞 0。没有物理仿真、Viser、PPO、更新检查点或行为验收。同步奖励说明和各项目记忆页。
+
+## 2026-11-27 按通过后偏慢的反馈提高低速惩罚门槛
+
+用户反馈身体已前进且能通过，但速度不快，认为速度阈值过低。核对当前前向指令为 0.35–0.45 m/s，低速比例为 0.50，因此平滑有效净进展仅低于 0.175–0.225 m/s 才有低速分量。本轮在 `src/pointleg/config/stepping_stones.py` 仅将 `stepping_body_stall.params.minimum_speed_fraction` 从 0.50 改为 0.75，对应 0.2625–0.3375 m/s；指令 0.40 时门槛为 0.30，净进展 0.20 时约扣 6.67/s。原平滑、启动渐入、上限及取最大值逻辑不变，不提高目标速度或全局奖励权重，不改变其他 21 项。
+
+同步已有慢速检查数值预期：指令 0.40、长期净进展 0.08 时，每个 20 ms 控制步的低速代价由 −0.24 改为 −0.293333。只做配置位置和参数引用核对，没有执行测试、物理回放、Viser 或 PPO；上一轮 124 项 CPU 检查不能当作本次数值调整后的验证。函数备用默认比例仍 0.50，实际训练由 RewardTermCfg 显式 0.75 覆盖。接口 105/381/12、22 项保持，需新进程续训采用，既有检查点未改动。同步奖励说明、任务、验证、状态和核心索引。用户所述通过情况未独立核验，不记录为实测验收结果。
+
+## 2026-11-27 实现逐腿有效跟步与入口准备步方案
+
+用户确认保留自由步态、先只补跟步奖励、入口台准备步也计分，并要求实施完整计划。新增 `src/pointleg/mdp/leg_follow.py` 的共享 `LegFollowTracker`，训练由原物理子步接触收集器调用，Sim2Sim 开启 trace 时共用同一类。新增 `stepping_leg_follow` 权重 +1，函数以控制步长归一，实际每个事件 +1，不是按秒；其余原 21 项及其数值没有改变，Actor/Critic/Action 105/381/12 不变。
+
+按腿跟踪真实地形接触和摆动。无物理接触连续 20 ms 确认一次摆动，从第一次离地前最后接触的球心位置记步幅，出生阶段用重置 FK 和实际偏航变换后的足端位置初始化。重新在合法顶面有效承重 40 ms 后消费本次摆动：入口台上真实前移至少 10 cm 每腿最多奖励一次，离开入口后关闭；跨到原支撑面及该腿历史最前支撑面前方的桩，实际步幅至少 5 cm，每腿独立 +1，不依赖全局 visited。所有确认的更前支撑面都更新历史前沿，防止退回重踩。出口由原 +2/足项结算，本项不重复发分。
+
+候选结算要求当前至少两足已确认承重、无小腿借力、处于行进阶段，身体有效历史新进展自该腿上次计奖后至少增加 1 cm。支持先落脚后身体跟进的一次候选，下一真实摆动、确认其他面或行进结束会取消候选，禁止多步欠账。首步右前禁止条件从首次离地子步即锁存，不能通过在 20 ms 空中确认前或落脚前等左前首桩解除来补领奖。按物理子步生成计奖脉冲，控制步重置累计量，部分环境 reset 独立清空状态。
+
+配置显式归档 follow_air_time_s=0.02、follow_entry_distance_m=0.10、follow_stone_distance_m=0.05、follow_body_progress_m=0.01。记录 `stepping_entry_preps_{fl,fr,rl,rr}`、`stepping_follow_steps_{fl,fr,rl,rr}`，不混用旧 5 cm 前进次数。CSV 增加每腿起落时间、源/目的面、类型、原因、计奖脉冲及计数，共 36 列；原生按赛道轴投影球心并累计与训练同口径的身体净进展，不增加观测。详细诊断只在 trace 开启时调用。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_leg_follow pointleg.tests.test_stepping_free_gait -q`，124 项在 40.571 s 内通过。新增 CPU 检查覆盖入口限次、短步/拖脚/不足离地时间、后腿共享已覆盖桩、重复和倒退、候选等待/取消、身体进展分腿独立、支撑及小腿门槛、首步禁止全摆动锁存、整理/终止、多足同拍、部分重置和 trace；集成检查足端法向力、侧碰、小腿借力、40 ms 确认、事件积分及控制步清零。旧自由步态接口与奖励检查同时通过。实际配置参数签名绑定、CPU 收集器执行、四个生产文件 AST 通过。用无物理模型的模拟数据核对原生 Y 轴赛道右后准备步，paid=1、entry_count=1，记录 `artifacts/stepping_leg_follow_20261127/checks.json`。
+
+未启动训练、Viser、物理仿真或修改检查点。纯数值不跑测试约定不变，本轮检查针对新的时序和计分逻辑。需新进程续训采用，真实跨面积极性、稳定性和通过率仍待行为验收。同步奖励说明、任务、工具、验证、状态与核心索引。
+
+## 2026-11-26 按用户澄清恢复全局权重并实现支撑足相对机身后移
+
+用户澄清希望奖励踩稳后的支撑足相对机身水平后移，并明确要求恢复上一轮三项数值后实现。`src/pointleg/config/stepping_stones.py` 将身体净前进 30→20/m、速度峰值 12→8/s、低速门槛比例 0.75→0.50。超时 −100、小腿事件 −5、全局无有效落脚 −12/s 等其他修改保留。加入 `stepping_stance_backstroke`，权重初值 +4/s，当前奖励 20→21 项，Actor/Critic/Action 105/381/12 不变，旧同接口自由步态检查点可续训。
+
+在 `src/pointleg/mdp/stepping_stones.py` 加入纯张量函数 `stance_backstroke_score`，按世界赛道 X 轴计算 `u_i=v_body_x−v_foot_x`，只对同一合法顶面连续有效承重 40 ms 的足取平均，并要求至少两条确认支撑、无小腿借力、行进阶段及正向指令。每腿正分为 `min(clamp(u_i/v_cmd,0,1),clamp(v_new/v_cmd,0,1))` 乘相对横向速度的高斯方向系数，`v_new` 是该子步在有效支撑下刷新机身历史前沿的增量速度。世界足端水平滑速超过 0.05 m/s 时该腿不发正分，按额外 0.05 m/s 线性升至归一扣分 1；方向系数尺度 0.15 m/s。归一平均分在 −1 至 +1，最多 +4/s 或 −4/s，不要求固定腿序或四足同时支撑。三个参数为本轮初值。
+
+从公开 Entity `site_lin_vel_w`、`site_ang_vel_w` 和 site 姿态，加 `omega×0.025m球心偏移` 还原球心速度，避免足底 site 随小腿转动造成假滑动；不对旋转的机身坐标系位置作差，所以纯机身旋转不会形成该项后移进展。每个物理子步累计新 `stance_backstroke_score_time`，每个控制步清空并在重置时按环境清空，奖励函数除以 step_dt 后由 RewardManager 做时间积分。接触收集器显式记录 `stance_slip_tolerance_mps=0.05` 和 `stance_lateral_scale_mps=0.15`，日志增加归一均值 `stepping_stance_backstroke_score`。
+
+`sim2sim/stepping_stones_replay.py` 在开启 trace 时通过公开 mj_objectVelocity 获取机身和球足几何中心速度，转到实际赛道前向及水平法向，复用纯张量函数记录 CSV `stance_backstroke_score`。缓存实际前进指令并在 reset 清零，不改变策略输入与输出。CPU 假机器人补充两个公开 site 速度字段用于夹具。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait -q`，100 项在 19.329 s 内通过，覆盖支撑足不滑时身体推进、不同承重腿数平均、单足与悬空足排除、历史位置返回、真实进展封顶、向后拖脚/向前与侧向滑移、平行方向、纯转动、无效指令、40 ms 确认、球心旋转修正、子步与控制步积分和重置，包含原超时/小腿事件检查。配置真实签名绑定、CPU 收集器执行、三个生产文件 AST 通过。用 mock 的速度接口验证原生沿 Y 轴赛道的三足固定推进分数 0.999999985，与训练一致。结果保存 `artifacts/stepping_stance_backstroke_20261126/checks.json`。本轮测试针对新逻辑，单纯数值调整不测试约定不变；未创建物理场景、运行 PPO、修改检查点或验收真实动作。需要新训练进程采用。同步奖励文档、任务、工具、验证、状态与核心索引。
+
+## 2026-11-26 修复超时漏罚并加强支撑推进和短时小腿碰边代价
+
+用户反馈左前首桩后悬空慢移、其他三腿支撑而身体推进少，起步小腿先碰入口台前沿，并要求加大超时惩罚。指定检查点 `logs/rsl_rl/pointleg_stepping_stones/2026-11-26_17-25-42_train_6_2/model_7798.pt`，SHA256 `80C5D514B9DCE23A590FDB68DB5C53B49A3FDD30007BDC5FEEF1F288744E0ECF`，保存配置已用净进展低速门槛及右前抢拍 20 分。末 100 个截至 7798 的日志点成功率 0、整局超时项 0，左前峰值未确认承重均值 1.6612 s、身体净进展速度均值 0.26954 m/s。用户因 Viser 卡顿不知道回放仿真时长，本轮没有逐帧物理轨迹，不断言截图具体重置原因。
+
+在 `src/pointleg/mdp/stepping_stones.py` 确认 `stepping_failure_reward` 只读 `reset_terminated`，漏掉普通上限的 `reset_time_outs`。加入共享 `_stepping_timeout_failures`，将普通超时、stepping_stalled、stepping_settle_timeout 归入未成功的超时失败；配置保持基础权重 −50，设 `timeout_multiplier=2.0`，这三类每次 −100，物理失败仍 −50。重叠条件取一次事件，成功同拍豁免，普通上限 `time_out=True` 保持。`failure` 日志补计普通超时，并增加独立 timeout_failure 指标。
+
+现有小腿代价仅按接触时长扣 −8/s，20 ms 满额也只扣 0.16。增加共享 `shin_contact_events`：按腿取桩/入口/出口台上最强碰撞的合力模，连续 20 ms≥8 N 或单步≥25 N 触发一次，每腿低于 8 N 连续 20 ms 后解锁。这里使用合力模涵盖侧撞，原承重资格仍用竖直力。在现有 stepping_shin_stone 项中配置 `contact_event_cost_s=5.0/8.0`，持续代价仍 −8/s，每次事件额外 −5，同腿持续接触不重复记事件；新增脉冲、总计数并重置清空，增加指标和 Sim2Sim CSV。复用此前空置的每腿小腿持续/释放/锁存状态字段，不增加策略输入。原生回放与训练使用同一事件函数。
+
+配置 `src/pointleg/config/stepping_stones.py` 将身体净前进 +20→+30/m、速度峰值 +8→+12/s、低速门槛比例 0.50→0.75；原净进展真实性、支撑、小腿借力过滤及时间平滑仍在。全局无足端进展 −6→−12/s、宽限 1.0→0.8 s、渐入 0.5→0.4 s，机身静止且无有效落脚时持续代价最高合计 −32/s。原 2.5 s 停滞条件保持，悬空脚移动不刷新有效进展，不重新加入独立单足超时项或固定节拍。足端世界位置站稳、机身前移会产生相对机身的后撑位移，不直接奖励足端在世界坐标后滑。以上扣分和权重为本轮初值。
+
+自由步态 pointleg play 的重置文字增加 body_stall、foot_progress_age、progress_speed，供用户下次核对实际仿真时长及结束项。新指标 timeout_failure、shin_contact_events；Sim2Sim CSV 增加 shin_contact_events。奖励仍 20 项、接口 105/381/12，可从同接口检查点续训，需新进程采用。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait -q`，83 项在 16.369 s 内通过，覆盖超时和失败事件积分、同拍成功及重叠、碰边短碰/持续/强冲击/卸力/分腿分环境、侧向碰撞真实计费与地形过滤、空中缓慢移动不刷新进展、推进/停滞权重及重置。首轮合成测试碰撞点放在间隙导致无事件，改夹具至入口台边缘后通过，未放宽生产过滤。生产文件 AST、RewardTermCfg 真实参数绑定、收集器及修改奖励 CPU 执行通过。记录保存至 `artifacts/stepping_7798_reward_audit_20261126/audit.json`。没有物理仿真、Viser、PPO、策略更新或通过率验收；此前单次 3 s 物理诊断许可没有被重复使用。同步奖励说明与各相关记忆页。
+
+## 2026-11-26 将右前首步抢拍事件扣分由 6 提至 20
+
+用户要求加重右前首步失撑项并指定 20。核对当前持续项权重已为 −60、每次事件原扣 6 分后，用户明确选择“每次抢拍扣 20 分，持续失撑仍扣 60 分/秒”。在 `src/pointleg/config/stepping_stones.py` 的 `stepping_startup_right_front_support` 保留 `weight=-60.0`，将 `early_step_cost_s=0.10` 调为 `20.0 / 60.0`。原函数按持续时长和事件等效时长求和、除以控制步长，RewardManager 再乘步长与权重，实际为 `−60×违规时长−20×事件数`。一次事件加 0.10 s 失撑，总计由 −12 改为 −26。
+
+没有更改判定、解除、重置或接口，奖励仍 20 项、105/381/12。同步已有测试预期中的事件部分 6→20，持续时长扣分保持原值，没有执行这些测试。按用户纯数值调整约定仅做文本位置及引用核对，未运行测试、物理仿真、Viser 或训练，未更新检查点。同步奖励说明、任务、验证及核心记忆，需新训练进程采用，实际表现未验证。
+
+## 2026-11-26 针对 4700 卡步修正身体前进奖励及低速漏罚
+
+用户提供 `logs/rsl_rl/pointleg_stepping_stones/2026-11-26_13-04-31_train_5-1/model_4700.pt`，SHA256 `F0A9535A2CFA1910C3640CC9153F6627E060ECB8C11CA20F5A954C1735C30085`，只读加载确认 iter=4700。该运行从 `2026-11-26_11-40-53_train_5/model_4200.pt` 续训，保存配置已有可达性 −3/s、出口逐足 +2、速度 +8/s、停滞 −20/s。截至 4700 的末 100 个日志点平均成功率 0、有效机身新路程 1.4793 m、前向速度 0.2942 m/s、左前峰值未承重 1.7004 s、可达性峰值超距 5.664 cm、出口计奖足数 2.6691。仅用于说明整体训练状态，不将并行聚合值当作截图轨迹。
+
+源码审查找到两个具体条件。在 `src/pointleg/mdp/stepping_stones.py` 的 `forward_velocity_reward`，原来只有出生 1 s 内或最近 1 s 有有效足端进展才允许速度正分，脚暂不换而身体主动前移时也可能失去反馈；现在加入当前控制步真实有效支撑的历史机身新进展作为第三种资格，继续要求至少两足有效支撑、整步无小腿借力，后退仍计罚。在 `stepping_body_stall_penalty`，原 2 cm 计时每 0.30 s 刷新即可避免持续停滞代价，约 0.07 m/s 的慢挪也能做到；现在加入平滑净进展速度不足当前指令 50% 的比例代价，与旧停滞代价取最大值，权重和上限仍 −20/s。
+
+净进展速度在 `collect_stepping_stones_substep` 每个物理子步更新，仅对有效支撑、无小腿借力、行进阶段刷新机身历史最远位置的增量计速，指数时间常数 0.20 s；历史最远位置仍跟踪全部位移，不能先靠小腿托撑或无支撑前移再补领奖。往返旧位置的速度贡献为 0。低速代价出生 0.30 s 后开始、0.60 s 升满，终点整理豁免。指令仍为 0.35–0.45 m/s，低速门槛为 0.175–0.225 m/s；例如指令 0.40、长期净速度 0.08 m/s，稳定后约 −12/s。0.50 和 0.20 s 为本轮初值，不扩大足端目标或引入固定节拍。
+
+在 `src/pointleg/config/stepping_stones.py` 显式记录 `minimum_speed_fraction=0.50` 和 `body_progress_speed_tau_s=0.20`，增加训练均值指标 `stepping_body_progress_speed_mps`。`sim2sim/stepping_stones_replay.py` 按赛道方向同步净进展计算并增加 CSV 字段。重置清空新状态，奖励仍 20 项，Actor/Critic/Action 105/381/12，不改变检查点接口，须新进程续训才能采用。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait -q`，71 项 CPU 检查在 13.787 s 内通过，包含原有 64 项及有效身体跟进重新获得速度分、旧位置返回无正分、单足与小腿支撑过滤、0.08 m/s 慢挪仍扣分、目标速度豁免、往返不维持净速度、启动渐入及重置清空。显式配置与函数签名绑定并在 CPU 夹具执行通过，三个生产文件通过 AST 语法检查。没有追加物理仿真、Viser、PPO、更新检查点或宣称策略改善；上一轮单次 3 s 物理诊断许可未被重复使用。同步奖励说明、任务、回放工具、验证、状态和核心索引。
+
+## 2026-11-26 根据可达性诊断接入脚身配合与出口逐足反馈
+
+用户询问如何修改后，针对 4099 首桩已落稳、后续前伸悬停的轨迹实现两项反馈。在 `src/pointleg/mdp/stepping_stones.py` 的重置正运动学后，用每腿实际髋轴、膝轴与球足球心位置测量两连杆长度和，四腿分别保存；通过实体公开 `find_bodies` 和 `body_link_pos_w` 获取几何。新 `landing_reach_cost` 计算当前足端 XY 投到赛道顶面球心高度后，到实时髋轴的距离。安全范围为实际连杆和减 2 cm，超出后按 8 cm 线性归一，代价封顶 2，只对未有效承重足计费，每个物理子步取最严重腿积分。`stepping_landing_reach` 权重 −3/s，最高 −6/s。身体跟进或脚回收均可减罚，单纯上下探脚不改变这项投影几何。2 cm、8 cm 和权重为本轮初值。几何参数通过子步 MetricsTermCfg 的 params 进入环境配置归档。
+
+新增 `stepping_exit_landing` +2/足次。全桩覆盖后，每足首次在出口合法顶面连续有效承重 80 ms 领取，最多 +8/回合。使用原有至少 8 N 足端法向力、同腿小腿低于 8 N 规则，按腿标记已发奖，短触、侧碰、弱承重、小腿借力和重复落脚都不能重复或提前领取。提前到达的足若持续承重，可在覆盖完成后结算。终点成功 +40 继续使用完整站稳事件。
+
+配置入口 `src/pointleg/config/stepping_stones.py`，20 项奖励、Actor/Critic/Action 105/381/12，自由步态检查点可继续续训，新进程应用。新增峰值几何超距和已计奖出口足数指标，Sim2Sim 复用几何函数并增加 CSV 字段。共享 CPU 假机器人扩充髋与膝位置，更新相关夹具赋值以匹配完整几何。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait -q`，64 项 CPU 检查在 61.528 s 内通过，覆盖前移机身和收脚减罚、抬高或下降脚不能掩盖不可达、正常可达抬脚、承重豁免、上限、世界坐标平移、子步计费及清空、逐足出口 80 ms 门槛、首次发奖、无效接触和重复落脚、覆盖完成后结算及重置。相关生产文件通过 Python 编译，显式配置参数与子步收集器签名绑定并在 CPU 夹具执行通过。
+
+用保存的 `analysis.json` 离线调用真实几何函数，悬停姿态的新代价约 −4.0191/s，身体前移 10 cm 或脚回收 10 cm 后均约 −1.5289/s，单纯向下探脚仍约 −4.0191/s。工件为 `artifacts/stepping_4099_20261126/reward_design_check.json`。没有追加物理回放、运行 PPO、更新检查点或验证新策略表现，上一轮单次 3 s 仿真许可未被重复使用。
+
+## 2026-11-26 用户批准一次三秒诊断后的实际轨迹
+
+用户以“行吧”明确批准单环境、最多 3 s 仿真时间的无界面诊断。本轮运行 `.venv\Scripts\python.exe -B artifacts/stepping_4099_20261126/diagnose.py`，加载用户指定 `2026-11-25_23-18-02_train_1/model_4099.pt`，SHA256 为 `AACCFAE66845841D5336E8C6CE2AA73E10EA41D8D41BD3FB60946D1D43FBBD5D`。采用正常 play 配置、seed=42、cuda:0、一个环境，保留原随机课程重置；为保存终止现场设置 auto_reset=False。149 个控制步、2.98 s 时因 `stepping_stalled` 结束，初始化和记录共 59.31 s。没有运行 PPO 或更新检查点。本次授权仅覆盖这一次诊断，后续仍遵守默认不跑仿真约定。
+
+实际抽到二桩、10 cm 间隙，排除本次记录的高难度抽样问题。前向指令持续 0.4229599 m/s。左前在 0.22 s 已于 1 号桩确认承重，约 0.40 s 再次离开桩面。0.6 s 以后左前持续悬空并前伸，后段右前、左后、右后在样本中分别承担约 79.6、54.1、24.9 N；此时左前为 0 N，用户的三足支撑观察得到支持。后段机身前速下降至约 0.0011 m/s。髋俯仰约 −43.9°、膝弯曲约 19.9°，髋限位专项代价全程为 0。
+
+离线执行 `artifacts/stepping_4099_20261126/analyze.py`，使用保存的观测恢复机身姿态，并与已记录根位置一致性校验，依据 MJCF 固定连杆长度做几何计算。2.96 s 时左前足底高于出口台面 0.17241 m，髋中心局部坐标约 (1.20513, −0.05740, 0.66898) m，足底 (1.65700, 0.02156, 0.37241) m。保持机身和足端水平位置，若球足落台，髋到球心需 0.63839 m，而上、下腿连杆长度和的保守上界仅 0.55122 m。即使忽略关节限位也够不到，需要机身跟进、足端回收或调整姿态。该结论指当前固定姿态下的落脚可达性，并不表示整个二桩任务不可达。
+
+记录中机身停滞罚分 −16.8267、全局足端停滞 −7.6500、失败 −50、右前首步 −27.6000，原反馈正常结算。身体姿态与俯仰总成本较小，不能把本次悬停归因为停滞漏罚或髋限位锁死。当前证据定位到左前首桩落稳后的后续摆腿前伸与身体跟进失配，尚未通过训练验证任何修正方案。
+
+工件在 `artifacts/stepping_4099_20261126/`，包含诊断脚本、原始 console.log、metadata.json、149 行 trace.csv、策略输入 observations.jsonl、奖励汇总 summary.json 和离线几何 analysis.json。CSV 的 `lf_minus_first_stone_*` 仅为相对首桩参考，当前自由策略没有每腿固定目标，不应误读为第二次摆腿的内部目标。生产奖励和回放逻辑本轮未更改。
+
+## 2026-11-26 根据三足静止澄清撤回额外悬空罚分
+
+用户澄清悬空期间其他三足和机身均基本不动，并明确用 pointleg play 直接加载 `2026-11-25_23-18-02_train_1/model_4099.pt`。前轮把其他腿前进刷新全局计时这个可能条件当作当前现象的解释，依据不足。本轮通过合成接触及实际 RewardManager 复核，三足有效支撑的静止状态正向收益为 0，原机身停滞最高 −20/s，加原全局无足端进展 −6/s，2.5 s 触发停滞终止。因此前轮增加单足超时并非已经定位原因的修复。
+
+在 `src/pointleg/mdp/stepping_stones.py` 恢复 `stepping_no_foot_progress_penalty` 的原全局计费，移除 `src/pointleg/config/stepping_stones.py` 中 `swing_grace_s=0.8`、`swing_ramp_s=0.4`。保留逐足时长和峰值作为诊断，训练日志、Sim2Sim CSV 可继续记录。奖励仍为 18 项，105/381/12 接口。同步当前奖励说明、任务页和核心索引，前一条保留为历史调整记录。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait -q`，55 项 CPU 检查在 8.934 s 内通过，增加三足支撑且全身静止时已有惩罚和终止生效的检查。未执行物理仿真、Viser、PPO 或真实策略回放，无法凭现有证据唯一确定停止前伸的原因。用户此前禁止默认跑仿真的约定仍适用。
+
+继续只读审查还发现 `make_stepping_stones_env_cfg(play=True)` 设置 `randomize_levels=True`，而 `SteppingStonesOnPolicyRunner.load(load_cfg={"actor": True})` 不按检查点课程 cap 选择回放难度。4099 的 cap=0 是二桩，但 play 可以随机抽到四桩或六桩；尚未取得截图对应的实际桩数，不能断定这就是截图原因。该播放难度配置本轮尚未改动。已询问是否允许单环境、3 秒仿真时间的无界面诊断，待明确许可后才能执行。
+
+## 2026-11-26 修复单足悬空被其他腿前进掩盖的判定
+
+用户反馈左前抬起后悬停并给出 `logs/rsl_rl/pointleg_stepping_stones/2026-11-25_23-18-02_train_1/model_4099.pt`。源码审查发现首步项仅针对右前违规，通用 `foot_progress_age` 可由任意一腿的前进清零，单独一条腿持续悬空没有独立计时。该条件允许其他腿或机身继续前进时某足长期不落地，但截图的确切倾倒过程仍需逐帧轨迹。
+
+在 `src/pointleg/mdp/stepping_stones.py` 的接触收集器为四腿记录未确认承重时间及回合峰值，仅该足同一合法顶面有效承重满 40 ms 才清零。扩展现有 `stepping_no_foot_progress_penalty`，单足超过 0.8 s 开始、后续 0.4 s 线性升满，与原全局代价取最大值，继续使用 −6/s 权重，参数在 `src/pointleg/config/stepping_stones.py` 明确配置。这两个时间是本轮试用初值。保持 18 项奖励及 105/381/12 接口。训练增加分腿峰值指标，Sim2Sim CSV 增加逐足实时计时。需重启训练并续训采用。
+
+指定检查点 SHA256 为 `AACCFAE66845841D5336E8C6CE2AA73E10EA41D8D41BD3FB60946D1D43FBBD5D`，保存的课程仍在二桩 10 cm，256 个最近课程回合全失败。日志末 100 点平均右前抢拍约 1.00358 次、违规失撑 0.40733 s、成功率 0，首步原始罚分约 −30.46/回合。日志均值不能代替截图对应的回放轨迹。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait -q`，54 项 CPU 检查在 9.674 s 内通过，重点复现其他腿实际完成前进时左前持续悬空仍受罚，覆盖短摆动、弱承重、连续 40 ms 恢复、四足一致及整理豁免。相关生产文件通过 AST 语法检查。未运行物理仿真、Viser、PPO 或真实策略回放，既有检查点权重未改变，实际动作改善尚未验证。
+
+## 2026-11-25 修复右前从出生悬空抢拍的首步反馈
+
+用户确认是右前一直悬空并抢拍。本轮核对确认旧实现并非永久免罚，而是出生未承重最多豁免 0.10 s，之后仍按 −60/s 扣分；左前首桩确认后旧判定会立即解除，无法追踪此前已发生的右前违规摆动，也没有独立事件代价。按用户反馈修正同一 `stepping_startup_right_front_support`，总奖励仍为 18 项。
+
+在 `src/pointleg/mdp/stepping_stones.py` 的 `LeftFrontFirstStoneSupport` 保存右前出生足底位置，由重置时最终根位置、偏航和正运动学足底偏移求得。出生豁免期间右前足底上移超过 1 cm 或水平位移超过 2 cm 即结束豁免，右前须在入口台有效承重。每次提前摆动额外扣 6 分，对应同一 −60 权重下 `early_step_cost_s=0.10`。违规状态跟随右前摆动，即使左前随后落稳也保留。左前尚未首桩确认时仅入口台是允许恢复的顶面，确认后可用任何合法顶面；右前在同一允许顶面连续有效承重 40 ms 后清除违规。有效接触恢复期间不按失撑计费，短触后再次失撑沿用同次事件。按物理子步积分持续代价和事件脉冲，事件不会被每步代价上限裁掉。
+
+配置增加抢拍次数及待恢复状态指标，Sim2Sim 记录球足中心减半径的参考位置，使用相同判定并追加两列 CSV。观测和动作仍为 105/381/12，自由步态检查点可继续续训，需重启进程采用新代码。权重之外新增的 1 cm、2 cm 和事件 6 分是本轮试用初值。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait -q`，最终 49 项 CPU 检查在 4.266 s 内通过，覆盖未接地摆动提前结束豁免、自然下落豁免、水平前伸、左前落稳后继续追踪、提前踩别的顶面、单事件计费及重新承重恢复、部分环境重置和出生参考。扩展出生参考检查时，原假运动学夹具忽略随机偏航导致一次失败，改为按真实写入根四元数的旋转矩阵校验后通过。三个相关生产 Python 文件通过 AST 语法检查。未进行物理仿真、Viser、PPO 或真实检查点回放，尚不能证明策略动作已纠正。
+
+## 2026-11-25 接入独立机身俯仰水平惩罚
+
+用户要求机身俯仰保持水平。核对现有 `stepping_body_pose`，其竖直倾斜死区为 10°，高度和倾斜取最大代价。本轮在 `src/pointleg/mdp/stepping_stones.py` 加入 `stepping_body_pitch_error` 和 `stepping_body_pitch_penalty`，使用投影重力求俯仰。配置 `src/pointleg/config/stepping_stones.py` 增加 `stepping_body_pitch`，初值 −6/s、死区 ±3°、额外 12°平方归一化至满额。抬头和低头同等计罚，±9°为 −1.5/s、±15°及以上为 −6/s。行进和出口整理全程按控制时间积分，与旧姿态项分别结算，终止后停止计费。新增平均绝对俯仰日志 `stepping_body_pitch_error_deg`，奖励 17→18 项，Actor/Critic/Action 为 105/381/12，适用于 `PointLeg-SteppingStones-v0`。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait -q`，43 项 CPU 检查在 3.118 s 内通过，覆盖俯仰正负、死区、平方扣分及封顶、横滚及航向独立性、静止与整理计费、终止豁免、异常数据和诊断角度。没有推进物理仿真、运行 Viser、PPO 或真实策略回放，实际姿态改善待评估。需重启训练进程并续训才能采用，当前检查点权重未被改写。
+
+## 2026-11-25 膝关节最小弯曲角提高到 20°
+
+应用户要求，梅花桩四腿膝关节软惩罚从仅对非正向弯曲计罚，调整为正常弯曲角不足 20°即计罚。`src/pointleg/mdp/stepping_stones.py` 使用 `α=−q_knee`，0°到 20°的惩罚从 −5/s 平滑平方递减至 0；反曲侧和 −20/s 权重、物理子步最严重单膝积分保持。反曲不增加重置，不改变物理限位和观测。既有 `stepping_knee_nonpositive_time_s` 仍只统计 α≤0°，不能代表所有不足 20°的时间。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait.KneeFlexionTest -q`，7 项 CPU 定向检查通过，覆盖 20°阈值、10°扣分、四腿、反曲、恢复和整理；未运行物理仿真、Viser、训练或策略回放。运行中的训练不会自动采用修改，需重启训练并续训；实际策略效果未验证。
+
+## 2026-11-25 梅花桩身体航向及桩列中线对齐
+
+用户反馈迈步时身体异常倾斜，希望机头始终向前、身体轴线对齐两列桩中线。当前训练地形 `stone_centers` 按 X 轴前进交错生成，前两根桩 Y 分别为 +0.20 和 −0.20 m；实现使用两者实际中点，并从世界机身 Y 减去环境原点，不假设并行环境都位于世界 Y=0。现有 `stepping_body_pose` 处理的是竖直倾角和高度，并不约束偏航或机身横向位置。
+
+在 `src/pointleg/mdp/stepping_stones.py` 加入 `stepping_route_errors` 和 `stepping_route_centerline_penalty`，配置入口为 `src/pointleg/config/stepping_stones.py` 的 `stepping_route_centerline`（−4/s）。机头偏航距赛道 X 方向 5°内、身体中心偏离桩列中线 2 cm 内不罚；各自超出部分以 15°/8 cm 平方归一化封顶，取最大值。偏航 20°或横偏 10 cm 达 −4/s。仅行进阶段计费，失败/成功/出口整理豁免，无静止正奖励，不加新重置或调整既有权重。新增控制步平均绝对偏航（度）和中心偏差（米）指标；15 项历史基线及前轮足高项后，本轮从 16 增至 17 项，105/381/12 保持。
+
+使用 mjlab-skillkit 的原生 RewardTermCfg 和 MetricsTermCfg 接入方式，执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait -q`，37 项 CPU 检查在 3.163 s 内通过，新增正负和环绕航向、左右横偏、非零原点、停止/整理/失败和静止无正分检查。没有物理仿真、Viser、PPO 或真实策略回放，实际效果需重启训练并验证；截图无法单独确定异常倾斜的唯一成因。
+
+## 2026-11-25 首步右前支撑惩罚由负三十提高到负六十
+
+用户反馈基础策略的右前先迈难以纠正，要求加大首步左前优先的奖励约束。仅在 `src/pointleg/config/stepping_stones.py` 将 `stepping_startup_right_front_support` 的权重 −30.0 改为 −60.0。判定仍为左前在 1 号桩有效承重连续 40 ms 前，右前失撑按物理时间累计；失撑 0.10 s 从扣 3 分变为扣 6 分。出生首次接地豁免、承重阈值、首次落稳后解除、重置条件、其他权重和 105/381/12 接口均不变。
+
+同步奖励说明、任务记忆及索引。按照用户数值调整不测试的约定，仅核对参数位置和引用，未运行单测、仿真、Viser、PPO 或读取/修改真实检查点。运行进程不会热更新，需重启并续训；此修改不代表既有策略动作已改变。
+
+## 2026-11-25 限制足端高于出生膝位并强化机身跟进
+
+用户反馈足端持续抬高、只迈前腿而机身不跟进。本轮在默认站姿正运动学后按最终出生根高度平移，记录各腿膝轴世界高度。增加 `stepping_foot_above_spawn_knee`，以球足最低点超出对应固定膝高的距离按 5 cm 尺度平方计费，四足最严重代价最高 −10/s，逐物理子步积分，行进和整理均适用，回合重置重算。增加峰值超高指标，无额外重置或观察输入。
+
+代码审查确认旧覆盖奖不要求机身进展。使用 CPU 合成夹具，机身新前进 0 m、左前首桩有效承重时旧覆盖奖可得 +6。现在保留独立真实落脚/覆盖记录及首落点质量，但按机身有效历史新前进逐步释放收益：每桩所需机身进展为桩心 X 减出生最前足 X、至少 5 cm，以实际有效进展/所需进展的 0～1 比例乘该桩质量；仅支付相对历史已发值的增量，最多总计 +12。机身后续跟进可补领，原地前腿触桩或往返不能刷覆盖收益。添加待结算覆盖质量指标。
+
+现有机身新进展奖励 +10/m→+20/m，速度跟踪 +5/s→+8/s，机身停滞 −10/s→−20/s，宽限 0.60 s→0.30 s、线性爬升 0.40 s→0.30 s。保持 2.5 s 停滞终止和自由腿序。本轮核对到当前髋俯仰权重为 −10、模型软限位 −5、起步右前 −30/s，均予保留。奖励总数 15→16，Actor/Critic/Action 仍为 105/381/12。由现有 mjlab 原生 RewardTermCfg 和物理子步收集路径接入，没有增加固定步态或控制接口。
+
+只读最新 `2026-11-25_00-33-22_train_3` 日志至 8299，末 100 条平均机身有效新进展约 1.57471 m、前速 0.21165 m/s、覆盖 0.98017、成功 0；各腿有效前进统计均非零。这些并行聚合值不能定位用户截图对应的回合或证明每个回合机身都在跟进，未把它们当作新奖励验证。未改真实检查点或启动训练。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait -q`，33 项在 2.365 s 内通过，增加 9 项合成传感器/奖励管理器及重置引用检查。新逻辑下原地首桩收益为 0，随后机身分两次跟进共得 +6，退回原位置不重发。相关 Python 文件及说明同步；本轮未初始化物理场景、运行仿真、Viser、PPO 或真实策略回放。运行进程需重启并续训，实际动作改善仍待回放验收。
+
+## 2026-11-25 梅花桩大腿限制在垂直基准正负 90 度
+
+用户确认大腿竖直向下为 0°、前后水平为正负 90°，并明确选择物理限位配合惩罚。本轮使用 mjlab-skillkit 的原生任务配置方式：在 `src/pointleg/robot_cfg.py` 提供 `get_stepping_stones_spec`，从公共模型构造独立任务模型，仅将四个髋俯仰的原 [−2.58, +2.58] rad 收窄到 [−π/2, +π/2]，打开模型限位。`src/pointleg/config/stepping_stones.py` 仅在梅花桩采用该工厂，不更改公共 XML 或平地/匍匐的物理范围。
+
+原 `stepping_hip_backward_limit`（75°单向后摆、10°尺度）替换为 `stepping_hip_pitch_limit`，物理边界 90°、5°惩罚余量、5°平方尺度、权重 −5、最严重单腿原始代价封顶 4；行进与终点整理均适用。绝对角超过 85°开始计罚，90°时 −5/s，数值越界最高 −20/s。现有软限位因子 0.95 自动将动作目标限制到正负 85.5°。不新增关节超限终止，膝反曲项保留，奖励仍 15 项、接口 105/381/12。旧自由步态检查点形状兼容，但物理范围和目标裁剪改变，需新进程续训和回放验证。
+
+`sim2sim/pointleg_sim2sim.py` 每次 `_configure_task` 从当前任务独立参考模型复制四髋俯仰的范围及限位开关，再构造 CpuRobot 的软限位。修复只在最初编译模型中设置范围而多策略切换未同步的问题，切回最初任务也从独立参考模型恢复，不从已经收窄的运行模型读取默认范围。模型编译只在初始化与任务切换发生。
+
+当前源码的起步右前支撑项在本轮核对时已为 −30/s，未将它改回旧 −10/s。首次 24 项组合出现八个与旧固定权重断言有关的失败，随后保留该权重、更新计费断言取当前配置，重跑 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait -q`，24 项在 1.638 s 通过。包含静态模型范围、其他任务隔离、原生切换恢复、双向动作裁剪和整理期惩罚。此处静态编译不推进物理时间；未初始化物理环境、Viser、PPO 或加载真实模型。奖励说明、任务页、Sim2Sim 页及索引已同步。
+
+## 2026-11-24 自由步态膝弯曲角要求严格大于零
+
+用户要求四条腿大小腿不能反曲，正常方向弯曲角必须大于 0°。核对当前模型和已有弯曲约定，正常屈膝为模型负关节角，因此定义 α=−q_knee。当前自由步态此前未接入 `stepping_knee_reverse`；现在以权重 −20/s 接入奖励配置，并恢复真实物理子步的 `knee_reverse_cost_time` 累计和控制周期清零。α>0°不罚，α=0°扣 5/s，反曲时按 5°尺度平方从 5/s 增至 20/s 后封顶，四膝取最严重一条。摆动、支撑和出口整理都计入，恢复正向弯曲即停罚，不增加膝专属重置或更改物理关节限位。奖励从 14 项变为 15 项，Actor/Critic/Action 仍为 105/381/12，已有自由步态检查点形状兼容；需重启并续训才影响模型动作。
+
+代码入口为 `src/pointleg/mdp/stepping_stones.py` 的 `knee_nonpositive_flexion_cost`、物理子步收集及 `stepping_knee_reverse_penalty`，配置位于 `src/pointleg/config/stepping_stones.py`。增加 `stepping_knee_nonpositive_time_s` 和 `stepping_peak_knee_reverse_deg` 指标，状态按环境索引随回合清空。同步项目索引、任务页和奖励说明。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait -q`，20 项 CPU 检查在 4.792 s 内通过，其中本次 6 项检查包含四膝、严格零度边界、短暂反曲后恢复、终点整理、真实奖励管理器积分和代价封顶。没有读取或修改真实模型文件，没有初始化物理环境或运行仿真、Viser、PPO、真实策略回放，训练行为效果待验收。
+
+## 2026-11-24 右前起步支撑等待左前首桩
+
+用户明确起步腿名应为右前保持支撑、等待左前到第一个桩承重。此前自由步态没有该约束，现在仅增加 `stepping_startup_right_front_support`，权重 −10/s。每物理子步读取真实有效支撑及原有 40 ms 落脚确认；左前在总编号 1 号桩有效承重前，右前失撑持续计费。有效支撑采用合法顶面、足端法向力至少 8 N、同腿小腿向上受力低于 8 N。出生首接地豁免最多 0.10 s，右前首次承重即提前结束，不能通过从未承重绕过约束。左前落稳后本回合永久解除，不增加固定步序、动作裁剪、重置条件或观察维度。奖励由 13 项变为 14 项，105/381/12 的网络形状兼容现有自由步态检查点，运行进程必须重启续训后才采用新奖励。
+
+训练在 `src/pointleg/mdp/stepping_stones.py` 的状态、重置及物理子步路径接入共享 `LeftFrontFirstStoneSupport`，配置入口为 `src/pointleg/config/stepping_stones.py`。增加左前首桩确认和右前累计失撑秒数指标；`sim2sim/stepping_stones_replay.py` 复用同一状态类并追加三列 CSV。项目奖励说明、任务页和工具页已同步。
+
+执行 `.venv\Scripts\python.exe -B -m unittest pointleg.tests.test_stepping_free_gait -q`，14 项 CPU 检查通过，耗时 0.871 s。其中 7 项为本次规则的合成传感器/奖励管理器及状态检查，10 ms 失撑实际结算 −0.1，40 ms 确认与局部重置符合预期。本次未读取或修改真实权重，未初始化物理场景、运行仿真、Viser、PPO 或策略回放，实际训练动作待新进程验收。
+
+## 2026-11-24 梅花桩出生高度重算
+
+重置函数原先在任务状态首次创建时缓存足端相对机身的位置，重置写入默认关节姿态后仍用这组缓存反算根高度。缓存可能来自前一回合姿态，导致出生高度异常。现在每次重置先写入默认根状态和默认关节姿态，执行正运动学，然后以四足实际最低足底反算入口台顶面加 2 mm 的根高度。单环境 CPU 真实重置测得根高 0.564753 m，四足底高度为 0.202000、0.204685、0.202878、0.203299 m，相对 0.200 m 入口台顶面最小间隙为 2.000 mm。
+
+检查 Sim2Sim 时发现自由步态配置移除 `fixed_gait` 后，回放仍尝试覆写该旧观察项，并导入已删除的旧终点关节常量。现已跳过未配置的旧观察项并移除该过期导入；单环境 Sim2Sim 初始化恢复为 105 维 Actor 观察。未启动策略回放或训练。
+
+## 2026-11-24 梅花桩自由步态探索重构
+
+修改 `src/pointleg/config/stepping_stones.py`、`src/pointleg/mdp/stepping_stones.py`、`src/pointleg/transfer.py`、专用 runner 和 Sim2Sim 回放。默认任务删除固定步序观测及其专项奖惩，奖励减少为 12 项，承重统一为顶面 + 足端 8 N + 同腿小腿低于 8 N + 40 ms。课程保持比赛 2→4→6 桩，20 cm 顶面和 10 cm 间隙，速度 0.35–0.45 m/s。失败改为地面触足、倾角超过 60°持续 100 ms、机身相对台面低于 18 cm 持续 100 ms、机身或足端有效前进缺失 2.5 s；关节短时超限不终止。出口改为四足有效出口承重 80 ms 后的 0.5 s 站稳。
+
+## 2026-11-24 梅花桩髋后摆软限位
+
+四条髋俯仰关节的正角均表示大腿向机身后方摆动。自由步态奖励增加 `stepping_hip_backward_limit`：75°以内为零，超过后按 10°尺度平方计费，原始代价在 4 封顶，权重为 −5，即单控制步最高 −20/s。该项仅在行进阶段启用，不触发重置。同步将自由步态配置的最长回合修正为既定的 30 秒。
+
+新增 `src/pointleg/tests/test_stepping_free_gait.py`。实际运行 `.venv\\Scripts\\python.exe -m compileall -q` 检查相关 Python 文件，及 `.venv\\Scripts\\python.exe src\\pointleg\\tests\\test_stepping_free_gait.py`，6 项 CPU 测试通过。没有运行物理仿真、Viser、迁移、PPO 或策略回放。旧 123/399 固定步态检查点明确不兼容，需从平地 `model_12000.pt` 新迁移后用新进程训练。
+
+## 2026-11-23 后续双摆补步与反关节专项惩罚
+
+针对双摆一足落偏后另一足无法保持已确认落脚资格，后续双摆满足原双足同步离地后可保留正确落点，稳定 80 ms 后允许另一足独立补步。有效承重、目标位置或其他支撑中断时清除资格；两足及支撑足重新稳定后推进。固定步态观测中已落稳足改为支撑状态，观测维度不变。首拍沿用原专用补步规则。移除梅花桩 `stepping_knee_reverse` 奖励项，原权重 −50；最低膝弯曲角惩罚 −2、其他关节约束和物理限位保留。
+
+44 项定向 CPU 单元检查通过，另 1 项检查右前落稳、左后落错后单独补步推进。检查涵盖支撑丢失清除资格、错误落点、早抬惩罚和专项反关节项移除。未运行物理仿真、Viser 或训练。须重启训练或回放进程，实际策略效果待验证。
+
+## 2026-11-23 修正低抬腿导致固定步态卡拍
+
+用户指出 Viser 已运动至第五拍，但训练内部拍号仍停在前面。源码发现固定步态要求双足同一时刻均高于 7 cm 持续 20 ms，且每足达到 7 cm，否则即使真实落脚也不换拍。换拍判定改为每足实际离地 40 ms、双摆实际同时离地 20 ms，仍要求目标顶面、有效承重和连续稳定 80 ms。7 cm 抬腿及净空奖励保留。此前未取得具体回放逐帧数据，无法确认此条件是该模型卡拍的唯一原因。
+
+42 项定向检查通过，另 1 项检查低抬腿完成前三拍后第四拍左后抢拍被记录。未运行物理仿真、Viser 或训练，已运行进程须重启。历史日志统计不能由此追溯修正。
+
+## 2026-11-23 提高梅花桩机身前向速度
+
+按用户要求将 `STEPPING_FORWARD_SPEED_RANGE` 从 0.30–0.40 m/s 提到 0.35–0.45 m/s。训练和 Viser 的每回合采样与 Sim2Sim 的指令限幅共用该区间，Sim2Sim 默认速度从 0.35 m/s 提到 0.40 m/s。核对了参数引用并同步既有速度断言。按数值调整约定未运行测试、回放或训练，实际速度增幅待回放观察。
+
+## 2026-11-23 左后重罚从真实右后上桩交接开始
+
+读取 `logs/rsl_rl/pointleg_stepping_stones/2026-11-22_23-26-05_train_4` 的 500 次更新。第四拍到达率始终为 0%。第 50–99 次更新平均每回合完成 0.842 拍，末 50 次只完成 0.003 拍，同时 −100 项的归一化均值由 −1.402 接近 −0.005。旧条件把第 2 拍合法的左后双摆纳入右后 +15° 门槛，使少完成步骤也能避开重罚。
+
+右后上桩前保留第二拍原双摆。右后单摆时左后继续原顶面承重且漂移不超 3 cm。违规确认保留 20 ms 和 −100 权重，并在更早失败终止时补结算，包括足端首次触底的物理子步。第 4 拍统计同步计入。Viser 诊断增加一基拍号、左后违规时长和右后承重计时。步序、目标和 123 维策略观测沿用原配置。
+
+`.venv/Scripts/python.exe -B -m unittest` 的 46 项定向检查通过，覆盖第二拍右后 +10° 下合法双摆、第四拍双后腿抢拍、触底不足 20 ms 的 −100 结算、对应逐回合统计及重置日志。扩展检查 82 项通过 80 项，未通过的两项断言仍按静止惩罚 −12 和未起脚即可获正向速度分判断，而当前设置为 −50 及有效摆动后才给速度分。本轮未修改这两个奖励，未执行物理仿真、Viser 或训练。
+
+## 2026-11-22 左后重罚检查右后实际承重与换拍
+
+用户报告 Viser 第四拍左后、右后同时迈动。旧 −100 项仅在右后髋俯仰不足 +15° 时捕捉，右后在空中转到该角度可绕过。现在第四拍及后续右后单摆期间左后失去原支撑即累计违规，20 ms 满额扣 100 分。右后完成目标处 80 ms 承重并换拍后，左后起脚仍要求右后保持有效支撑且达到 +15°。新增逐回合第四拍到达和左后提前失撑比例。
+
+本地 `2026-11-22_21-31-07_train_4` 的 500 轮配置为 −100，旧抢拍奖励趋近零，第五拍到达率全程为零。45 项定向 CPU 检查通过，覆盖右后大腿后摆 10° 和 20° 但仍悬空、第四拍违规计数、右后换拍后再次失撑、原合法摆动、统计与完整课程。未执行物理回放或训练。
+
+## 2026-11-22 左后提前起脚改为每次扣 100 分
+
+按用户要求将 `stepping_gait_left_rear_before_backswing` 的事件权重从 −10 调为 −100。右后大腿后摆阈值为 +15°，左后违规持续 20 ms 时结算一次。同步既有断言和文档，只核对源码及引用。
+
+## 2026-11-22 左后抢抬关联右后大腿后摆
+
+按用户指定的抬脚条件，右后单摆或左后准备按序摆动时，左后离面子步读取右后实际髋俯仰，后摆阈值设 +15°。提前离面超过 20 ms 追加扣 10 分，并关闭该动作的摆动/落脚资格和违规控制步的正向速度收益。后摆随后达到阈值不补发该次收益。左后回到原支撑面有效承重后可以重试。Sim2Sim CSV 同步记录后摆角和违规状态。
+
+45 项定向 CPU 检查通过，覆盖 10°/20° 跨过阈值、惩罚确认和仅结算一次、违规落脚拒绝、右后角度在合法摆动期间回落不追罚、两桩回放配置与完整课程。未执行物理仿真或训练。
+
+## 2026-11-22 梅花桩步态训练统计修正
+
+经审查，当前拍号先在终止前写入 MetricsManager 缓存，回合清状态不会抹掉样本。但旧统计先在同一控制步内平均，RSL-RL 随后按控制步的批均值等权平均。新增训练记录器，在重置前采集各回合的拍号和完成步数，在重置后用逐回合向量覆盖这两个旧聚合项，并输出第 5 拍到达率和完成率。保持策略与回放行为。
+
+五项定向 CPU 检查通过，覆盖不等数量的结束回合、重置前快照、两个比例、手动重置无旧样本、以及补步和正常完整课程。未启动训练或仿真，历史聚合日志无法还原每回合数据。
+
+## 2026-11-22 首拍左前踩稳后允许右后单独补步
+
+基于两桩合成接触复现，原规则在右后落偏后清除整组双摆资格，右后单独补正并承重 200 ms 也无法换拍。共享状态机现在在首拍已取得双摆资格、左前落在 1 号桩时记住该次接触。左前稳定承重 80 ms 后，右后单独补踩可使用该资格。右后仍需重做有效摆动并承重满 80 ms，左前失撑会清除例外资格。训练观测与 Sim2Sim CSV 共用摆动掩码。
+
+44 项固定步态与定向集成检查通过，覆盖同拍右后错落、左前完成承重保持、低载荷清除恢复资格、右后承重 75 ms 暂停及 80 ms 后换拍、后续双摆和完整课程。未启动物理回放或训练。
+
+## 2026-11-22 右后上终点台时的重心落后与下坠
+
+用户用重置前两帧说明问题位于两桩最后一拍右后由桩跨上终点台。将此前加在开局两步的右后下坠与承重进度门槛移到右后由桩上终点台。两桩的该步为总编号 2 号桩到终点台，物理缝隙 10 cm，桩心到台上目标纵距 30 cm。其余三足按名义落点的前后跨度只有 5 cm。
+
+增加 `stepping_gait_right_rear_exit_balance`。右后单摆上台且其余三足有效承重时，从仿真的整机质心和三足实际支撑位置求重心相对支撑三角形后沿的距离，落后 10 cm 满额 −8/s。右后在缝里低于顶面 5 cm 下坠满额 −8/s，下坠当步取消正向速度奖，右后连续有效承重 80 ms 才结算一半的进度预算。共 45 项 CPU 检查通过，覆盖踝端下坠适用拍、终点承重时间、重心进入支撑区停止计罚和完整课程。未启动物理回放或训练，两帧中的实际重心数值未采集。
+
+## 2026-11-22 右后落脚分和桩间下坠
+
+`2026-11-22_02-15-29_train_2` 的 4000 次更新共约 4915 万环境步，末 100 轮完整换步为 0、前送约 11.73 分、覆盖约 5.91 分，第三拍后的抢拍项一直为零。变更前用两桩合成接触复现右后悬空、左前踩稳仍可得 12 前送 + 6 覆盖分。右后入口台短步和首次上 2 号桩现在把其进度预算的一半留到连续有效承重 80 ms。两次转移在合法顶面范围外下坠时另计 −8/s，低 5 cm 满额，并取消当步正向速度收益。
+
+固定步态与六项定向集成测试共 45 项通过。覆盖首拍右后悬空的预算、承重满 80 ms 后计分和换拍、两段下坠及合法顶面、左后原有收益和完整课程。未启动物理回放或训练。
+
+## 2026-11-22 固定步态单摆交接的后腿抢抬
+
+核对共享状态机确认第三拍仅左前、第四拍仅右后、第五拍左后和右前。针对左前单摆期间右后或左后，以及右后单摆期间左后的违规失撑，取消当控制步正向速度收益，连续 20 ms 时每腿额外扣 3 分。间隔的稳定支撑与 80 ms 落脚确认沿用原逻辑。修复 Sim2Sim 固定模型桩数下限仍为 3 的旧检查。CSV 记录拍号、规定摆腿、左后承重与早抬腿。实查默认槽 6 的模型输入为 105 维，`colab_train_2/model_1000.pt` 为 123 维。
+
+43 项定向 CPU 检查通过，覆盖抢抬 20 ms 计次、恢复后换拍、仅违规环境取消正向速度收益、负向速度照常计分、两桩回放入口及完整步序。未运行物理回放或训练。
+
+## 2026-11-22 梅花桩关节超限由终止改为重罚
+
+用户的单环境回放记录显示，左前髋外展在开场 0.10 s 重复超过原 33.86° 重置阈值。训练和回放移除软件关节限位终止，保留原阈值作为 `stepping_joint_limit` 的扣分起点，对髋关节及膝正常屈曲侧按最严重关节逐物理子步累计，达到模型限位满额 −50/s。膝反曲沿用独立重罚。重置诊断可列出其它原因终止时同时超阈的角度。
+
+执行 `.venv/Scripts/python.exe -B -m unittest`，固定步态及 7 项定向集成和逻辑检查共 45 项通过。覆盖训练与回放配置、左前外展超出模型范围、髋俯仰和膝屈曲、单子步计罚、恢复后停止计罚、触底终止和重置诊断。未运行物理回放或训练。
+
+## 2026-11-21 梅花桩逐次自动重置诊断
+
+通过 `POINTLEG_TRACE_RESETS=1` 在回放注册配置中启用记录器，在环境清理前打印全部终止项、回合时长、触发关节、实际角度及阈值。诊断和终止复用同一限位掩码。三项定向 CPU 检查通过，另在新的 Python 进程验证回放注册成功。检查覆盖角度仍在模型范围内但达到 0.02 rad 提前阈值、膝反曲侧豁免与触底原因输出。未启动物理回放，本次截图的单次终止原因待实测。
+
 ## 2026-11-21 将两桩左后下坠惩罚对准上出口台
 
 用户确认回放下坠发生在两桩第 5 拍，左后从 1 号桩跨 40 cm 缝隙上出口台。先前用汇总日志推断为开场支撑，现将这轮扩展限定在左后 1 号桩→两桩出口台，并延续此前左后桩到桩的代价。权重 −8/s，低于顶面 5 cm 满额。
@@ -1599,15 +2114,343 @@ $checks = @(
 
 为减少手动替换模型路径，增加独立页面 `tools/训练命令生成器.html`。输入 Windows 检查点路径后生成六条 PowerShell 命令，续训默认 512 环境、1000 轮、train_1；目录名和文件名作为完整正则精确匹配，非标准梅花桩日志目录禁用续训命令。需要在 rc_mjlab 工作目录运行，页面不能验证模型存在性、来源和兼容性。Node 模拟页面检查六条命令、单/四环境参数、正则转义、路径及数字校验和复制回退通过；未在浏览器实测复制，未启动训练或仿真。用户示例路径在当前工作区不存在。
 
-## 2026-11-20 Colab Notebook 启动入口
 
-按用户要求新增 `notebooks/colab_pointleg.ipynb`，为 PointLeg 提供 Google Colab 启动入口。Notebook 依次检查 Python 版本、克隆或快进更新 `aoioi222/RL_pointleg`、安装 `uv`、运行 `uv sync --locked --extra cu128`、显示 `nvidia-smi` 并执行 `pointleg list`。训练配置默认 `PointLeg-Flat-v0`、64 环境、1000 次更新和运行名 `colab_flat`，训练命令通过 `--log-root` 写入 Google Drive 的 `MyDrive/pointleg_logs`。
+## 2026-12-05 四足静止与左前单独首步
 
-训练开关 `START_TRAINING` 默认 `False`，因此本次仅新增入口，不会在用户打开 Notebook 时自动启动物理步进、Viser、PPO 或正式训练。未改动任务、奖励、地形、观测、动作、模型接口或检查点；无新检查点兼容性变化。仅执行了 Notebook JSON 结构与训练命令参数的静态核对，未在 Colab 安装依赖、挂载 Drive、启动物理仿真或训练。模型权重、`pretrained/` 与历史日志仍不在仓库中，续训或回放须由用户提供相应检查点。
+梅花桩自由步态使用共享的 OrderedStartup 判定。重置后的前 0.50 s 零速度指令，合规四足静止 +8/s，边界站稳 +3。随后仅左前首步到 1 号桩，另三足仍须在入口台原位承重，连续 40 ms 确认交接；首步接近奖最多 +1，完成 +6，干净再 +3。支撑违规从每腿 −140/s（右前 −180/s）及事件 −20 改为每腿 −4/s、事件 −1，事件全段最多 −4。右前启动姿态项从重叠关节平方代价换成最大关节偏差 5° 死区、20° 满额 −4/s。首步前的巡航奖励和记账冻结，前进发令后 0.60 s 起等待罚 −2/s，2.50 s 未完成按 −100 停滞失败。起步连续负项封顶 −20/s，物理失败另补 50 分及剩余起步时间与事件额度。控制始终由策略输出。自由步态 Sim2Sim 使用同一判定，32 项奖励，Actor/Critic/Action 105/381/12。
 
-## 2026-11-21 梅花桩更新同步
+使用 Conda mjlab 运行 155 项起步、自由步态、低净空和出口 CPU 测试，全部通过。加载命令解析测试通过。旧迁移套件含要求扩展固定步态 18 列的历史断言，和当前自由步态迁移契约冲突；本轮按用户指令完整续训。训练前未跑 20 回合基线或策略验收。源模型为 train_12/model_17598.pt，包含优化器和课程上限 2，完整续训恢复该状态。
 
-从开发源目录同步当前梅花桩训练、地形和文档更新至作品集仓库。同步内容包括固定步态、奖励、课程与地形配置，以及对应的定向测试文件。同步后的当前规则包含：足端触地失败终止扣分为 −50，其他失败终止保持 −25；右后首步目标前移 3 cm；左后从桩或入口台跨越到后续目标时，低于顶面 5 cm 的下坠按最高 −8/s 计罚。
+实际训练运行目录为 logs/rsl_rl/pointleg_stepping_stones/2026-12-05_01-20-39_train_13。Windows 原 .venv 不可用，旧 Conda MuJoCo Warp 缺少 render_seg，锁定的 MuJoCo nightly cp311 wheel 下载返回 404。使用 Conda mjlab 的 CUDA Torch，工作区独立目录叠加官方 MuJoCo 3.12.0（PyPI SHA256 校验通过）、MuJoCo Warp 3.12.0 和 Warp 1.17.0，以 uv run --no-project --python D:/tool/miniconda/envs/mjlab/python.exe python -m pointleg.run train 启动。训练参数为 512 环境、TensorBoard、追加 10000 轮、从 train_12/model_17598.pt 完整续训、运行名 train_13。已观察到 17602 轮正常完成并输出起步指标，该轮采样环境为二桩、间隙 0.10 m。未进行策略验收；最初的干净站姿及合法首步均为零。
 
-本轮仅同步已有源目录内容并恢复 Colab 文档入口，未手动调整任务、奖励、地形、观测、动作、模型接口或训练参数。未运行单元测试、物理仿真或训练；仅进行 Git 差异与空白字符静态核对。源目录记录的既有定向检查结果不代表本轮重新执行的结果。
 
+2026-12-05 恢复 rc_mjlab 下原 uv run --locked --no-sync pointleg 命令。将缺少 pointleg 入口的 Python 3.14 .venv 保留为 .venv-before-restore-20261205，在原位置用 D:/tool/miniconda/envs/mjlab Python 3.11 创建含系统 site-packages 的虚拟环境，以无依赖安装的 editable pointleg 建立入口，并用 .pth 加入工作区 MuJoCo 3.12.0、MuJoCo Warp 3.12.0、Warp 1.17.0 和项目源代码。uv.lock 未变，新环境复用既有 Conda 与 artifacts，并非完整锁定依赖。原用户 uv 缓存下 pointleg list、项目缓存下 play --help 和 CUDA 导入检查通过，未启动回放。运行中的 train_13 进程不依赖这个 .venv。
+
+
+2026-12-05 用户要求停止 train_13。已停止进程 43048；终止后最新检查点为 logs/rsl_rl/pointleg_stepping_stones/2026-12-05_01-20-39_train_13/model_23100.pt，大小 6981183 字节。停止时无新增保存步骤，未验收策略效果。
+
+
+2026-12-05 按用户要求撤销此前环境调整。已将 .venv-before-restore-20261205 原样移回 .venv，删除新建 .venv、失败的 .venv-ordered-startup 和本次创建的 startup MuJoCo/Warp 目录及缓存。恢复的备份本身为缺少 pointleg 入口的 Python 3.14 环境，不能表述为训练前 Python 3.12 环境已恢复。训练已停止，日志和检查点保留。
+
+
+2026-12-05 恢复项目原 Python 3.12.2 锁定环境。发现原解释器 C:/Users/asus/AppData/Local/Programs/Python/Python312/python.exe 在正常用户权限下仍存在，原 MuJoCo nightly Windows wheel 存在 uv 缓存。先在独立目录 uv sync --locked 安装 111 包，再从缓存 uv sync --locked --offline 安装回 .venv。已验证 uv run --locked --no-sync pointleg list 与 play --help，Python 3.12.2、mujoco 3.12.1.dev975126947、mujoco-warp 3.12.0、warp 1.17.0、torch 2.11.0+cu128、CUDA 可用。未启动回放或训练。重建不是旧目录字节级恢复，uv.lock 未修改。原空 Python 3.14 环境备份为 .venv-before-python312-recovery。
+
+
+## 2026-12-05 左前足 1→3 越过桩前沿
+
+当前自由步态此前未接入左前足指定桩前沿的奖励。接入 `stepping_left_front_overreach` −6/s，包含 3 号桩时从左前在 1 号桩确认有效承重起检查实际 3 号桩前沿，前沿内缩 3 cm 开始平方扣分、超过实际前沿 2 cm 满额，3 号桩连续有效承重 40 ms 后解除。球足世界位置换算到当前环境的赛道坐标。增加回合最大越沿距离 `stepping_peak_left_front_third_stone_overshoot_m`，奖励 32→33 项，观测和动作接口保持 105/381/12。26 项 CPU 检查通过，覆盖首桩确认、正常落点、前伸越界、弱接触、40 ms 落脚确认和二桩豁免。尚未进行物理回放或续训。
+
+## 2026-12-05 回滚至连续承重起步
+
+用户要求回滚至最近 15 项清单的第 8 项。用第 7 项时期的备份恢复四足连续承重和首步交接代码，从周四 15:51 的备份恢复差额结算加入前的失败计罚和按步累积的失撑惩罚。同步训练、Play 和自由步态 Sim2Sim 入口，撤掉后续起步项及左前 1→3 号桩越界项。四足连续承重 0.50 s 才发前进指令，训练等待达 2.50 s 仍未放行判停滞。首步恢复左前落首桩、另外三足在入口台同时承重 40 ms 的门槛。起步持续罚分恢复为每腿 −140 分/秒，右前 −180 分/秒，每事件 −20；首步守卫为每条支撑腿 −60 分/秒及每事件 −20。物理失败恢复 −50，停滞失败 −100。终点沿用机身中心触发、双向移动及失撑计罚。当前 29 项，Actor/Critic/Action 为 105/381/12。
+
+回滚前七个源码和测试文件已备份至 `artifacts/stepping_before_rollback_to_8_20261205_200513_480916/`。使用本机 Conda mjlab 解释器运行 `python -m unittest pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_free_gait pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_low_clearance`，164 项 CPU 单测通过，耗时 45.744 s。没有启动物理仿真或训练。新启动的进程采用已回滚配置，已有策略权重、日志和 uv 锁定环境未修改。
+
+## 2026-12-05 回滚至 2026-12-03 11:42
+
+用户指定星期四 11:42 的代码。以 2026-12-03 11:42（北京时间）的变更记录定位。用启动复原备份和原始代码补丁逆向恢复 15:48 的终点纵向计罚及同控制步的奖励截断、19:34 的机身中心触发与随后整理阶段的 Sim2Sim 落脚变更。恢复以回合时间满 0.50 s 放行前进指令，起步每腿违规扣 140 分/秒，右前另扣 40 分/秒，每事件扣 20 分。起步结束后恢复右前等待左前首桩有效承重 40 ms。六桩终点由四足各自在出口有效承重 80 ms 触发整理。零指令满 0.20 s 后，每条失撑腿扣 20 分/秒。训练、Play 和自由步态 Sim2Sim 对应代码已同步，28 项奖励，Actor/Critic/Action 为 105/381/12。
+
+回滚前八个文件已备份至 `artifacts/stepping_before_rollback_to_20261203_1142_20261205_215102_478190/`，逐文件核对备份和写入字节，并作 Python AST 检查。用本机 Conda mjlab 解释器执行 `python -B -m unittest pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_free_gait pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_low_clearance pointleg.tests.test_stepping_leg_follow`。187 项 CPU 单测通过，用时 74.282 s。未启动物理回放或训练。已有权重、训练日志和 uv 环境未修改，新进程加载恢复后的代码。
+
+## 2026-12-05 六桩机身中心触发零指令
+
+在 2026-12-03 11:42 版本上，将六桩整理入口从四足历史到达改为 `base_link` 的世界 XY 到达出口台中心线且横向位于台幅内。达到或跨过中心线后锁存整理，下一控制周期速度指令归零。`mdp/stepping_stones.py` 使用各环境地形原点和出口平台几何，`sim2sim/stepping_stones_replay.py` 使用场景出口中心、赛道方向和台宽。二、四桩逐足到达成功规则、六桩成功与超时条件沿用现有实现。共 28 项奖励，Actor/Critic/Action 为 105/381/12。
+
+CPU 执行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest`，48 项通过，耗时 21.498 s。覆盖中心线前后、横向边界、世界原点偏移、欠支撑和欠覆盖时触发、退回后保持零指令以及原成功与失败规则。未启动物理仿真、策略回放或训练。
+
+## 2026-12-05 六桩出口进台渐减速
+
+用户确认六桩中心线归零后存在前冲。在出口台入口边至中心线之间，只要机身中心的横向投影在台宽内，前进指令随前进位置由原值线性降至 50%，达到中心线后锁存为零。入口外及台宽外按原指令运行。训练和 Play 在 `SteppingStonesVelocityCommand` 计算，Sim2Sim 采用实际台面尺寸和赛道方向，并在常规指令限幅后缩放。速度跟踪直接读取此指令，未增减奖励项，共 28 项，Actor/Critic/Action 为 105/381/12。
+
+CPU 运行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest`，50 项通过，耗时 20.346 s。覆盖减速区入口、中段、中心线前、横向范围、世界原点偏移、Sim2Sim 非 X 轴赛道和非六桩指令。未启动训练或物理回放。
+
+## 2026-12-06 六桩终点线性减速至零
+
+将 `EXIT_APPROACH_MIN_SPEED_FRACTION` 从 0.50 改为 0.0，训练、Play 和 Sim2Sim 共用该常量。六桩机身中心从终点台入口到中心线的前进指令由原值线性降至零，达到中心线仍锁存停稳。同步训练及 Sim2Sim 单测预期和相关说明。纯数值调整，按用户要求未运行测试、物理回放或训练，新进程采用。
+
+## 2026-12-06 六桩减速区间前移 10 cm
+
+新增共用常量 `EXIT_APPROACH_OFFSET_M = 0.10`，训练、Play 和 Sim2Sim 将减速区间整体朝起点台平移 10 cm，原 40 cm 长度保持。标准台面从入口前 10 cm 开始减速，到中心线前 10 cm 速度指令为零。终点整理仍在机身中心到达中心线时触发，因此策略可能在中心线前停住，须后续回放确认。同步现有单测预期，未运行测试或仿真，新进程采用。
+
+## 2026-12-06 六桩终点水平与四足支撑奖励
+
+六桩机身中心达到出口台中心线并进入整理后，新增机身水平奖励和四足支撑奖励。水平奖励按总倾角从 0° 的 +2 分/秒线性降至 15° 及以上的 0；四足均在出口台有效承重时得 +2 分/秒。两项按物理子步积分，整理结束停止计分。原逐条失撑惩罚、稳定进度奖励和成功判定继续生效。 奖励由 28 项增加至 30 项，Actor/Critic/Action 保持 105/381/12。执行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest`，32 项 CPU 单测通过，用时 40.542 s。未启动物理回放或训练。
+
+## 2026-12-06 六桩右后足上终点台后的失撑惩罚
+
+接入 `stepping_exit_right_rear_support_loss`。六桩右后足首次接触终点台合法顶面即记录到达。本回合自该物理子步起，右后足在终点台失去有效支撑时额外扣 20 分/秒，恢复有效承重立即停止扣分。判定可在机身到达中心线之前生效。有效支撑沿用足端法向力至少 8 N、同腿小腿向上受力低于 8 N 的规则。整理阶段原逐足失撑罚开始后，两项叠加，右后失撑合计扣 40 分/秒。 回合重置清除右后足首次接触记录和扣分计时。奖励由 30 项增至 31 项，Actor/Critic/Action 为 105/381/12。
+
+使用本机 Conda mjlab 解释器执行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest pointleg.tests.test_stepping_free_gait.FootHeightAndBodyProgressTest.test_reset_recomputes_knee_ceiling_from_spawn_geometry_and_clears_pending_credit`，35 项 CPU 单测通过，耗时 16.325 s。覆盖侧碰豁免、首次顶面接触、弱负载、恢复后再失撑、四桩豁免及重置。同步修正既有终点测试的位置取样以适配此前将减速区间平移 10 cm 的规则。未启动物理回放或训练。
+
+## 2026-12-07 六桩终点低速进台与前足补步
+
+六桩减速从终点台入口前 10 cm 开始，直到中心线前按位置线性降到 0.10 m/s。标准台面减速区长 50 cm，机身中心到达中心线时归零并锁存停稳。训练、Play 和自由步态 Sim2Sim 共享这个速度规则。
+
+接入 `stepping_exit_front_adjustment`。减速区内，前足在终点台承重后，机身累计有效向前推进至少 2 cm 且该足落后同腿髋摆轴至少 5 cm，可以通过补步得分。摆动期间另一前足保持终点台确认支撑、至少一条后足保持确认支撑。前足须真实离地满 20 ms，前移 5–8 cm，落到距台边至少 3 cm 的顶面且连续有效承重 40 ms。每条前腿每回合首次合格补步得 1 分，过中心线后停止补步计分。 复用已有摆动与落脚确认。奖励由 31 项增至 32 项，Actor/Critic/Action 为 105/381/12。
+
+使用本机 Conda mjlab 解释器运行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest pointleg.tests.test_stepping_free_gait.FootHeightAndBodyProgressTest.test_reset_recomputes_knee_ceiling_from_spawn_geometry_and_clears_pending_credit pointleg.tests.test_stepping_leg_follow`，60 项 CPU 单测通过，用时 23.124 s。覆盖六桩减速起止、训练与回放指令、合格小步、未前进、足端未落后、支撑中断、步长过大、整理后豁免、重复补步及重置。未启动物理回放或训练。
+
+## 2026-12-07 六桩终点居中与失衡惩罚
+
+接入 `stepping_exit_center` 和 `stepping_exit_balance`。六桩进入终点停稳阶段后，按机身中心相对终点台中心的纵向偏差及机身总倾角计罚。机身前后偏差的绝对值在 3 cm 内免罚，超出部分按平方增加，到 12 cm 满额扣 10 分/秒。机身总倾角在 10° 内免罚，超出部分按平方增加，到 25° 满额扣 20 分/秒。两项逐物理子步结算。 复用终点中心世界坐标、停稳阶段及总倾角。奖励由 32 项增加至 34 项，Actor/Critic/Action 为 105/381/12。
+
+使用本机 Conda mjlab 解释器运行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest pointleg.tests.test_stepping_free_gait.FootHeightAndBodyProgressTest.test_reset_recomputes_knee_ceiling_from_spawn_geometry_and_clears_pending_credit`，38 项 CPU 单测通过，用时 23.313 s。覆盖前后方向偏差、免罚范围、横滚与俯仰、满额、六桩停稳范围及回合重置。未启动物理回放或训练。
+
+## 2026-12-07 六桩终点右后足对齐
+
+接入 `stepping_exit_right_rear_alignment`。六桩左后足在终点台连续有效承重 40 ms 后，用其球足最低点的赛道纵坐标作为右后足参考。右后足尚未在终点台承重时，向前超出左后足 3 cm 开始扣分。右后足在终点台承重后，前后偏差超过 3 cm 都扣分。超出免罚带的距离按平方计罚，两足前后相差 12 cm 时最高扣 15 分/秒。左后足失去终点台有效支撑时暂停计罚。 两足位置取球足最低点的世界 X，逐物理子步积分。奖励由 34 项增加至 35 项，Actor/Critic/Action 为 105/381/12。
+
+使用本机 Conda mjlab 解释器运行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest pointleg.tests.test_stepping_free_gait.FootHeightAndBodyProgressTest.test_reset_recomputes_knee_ceiling_from_spawn_geometry_and_clears_pending_credit`，39 项 CPU 单测通过，用时 28.504 s。覆盖左后足连续支撑、右后足空中前伸、有效落脚偏差、弱支撑、四桩及回合重置。现有终点测试按实际配置读取居中和失衡权重。未启动物理回放或训练。
+
+## 2026-12-07 六桩终点前足落点对齐
+
+在 `PointLeg-SteppingStones-v0` 接入 `stepping_exit_front_alignment`，权重 1.0，每回合最多结算一次。首次上台须连续有效承重 40 ms，后续落脚还须先真实离开接触 20 ms。记录左前第三次和右前第二次确认时的球足最低点世界 X。前后偏差 3 cm 内得 1 分，超出后奖励按平方递减，到 12 cm 时为零。奖励由 35 项增加至 36 项，Actor/Critic/Action 为 105/381/12。已有检查点可用新进程续训。
+
+使用本机 Conda mjlab 解释器运行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest pointleg.tests.test_stepping_free_gait.FootHeightAndBodyProgressTest.test_reset_recomputes_knee_ceiling_from_spawn_geometry_and_clears_pending_credit`，43 项 CPU 单测通过，用时 35.594 s。覆盖历史落点锁存、两种确认先后、单次结算、短暂离地、弱支撑、侧碰、四桩豁免及回合重置。物理回放和策略训练待验证。
+
+## 2026-12-07 六桩终点左前足失撑
+
+原前足对齐项在左前第三次和右前第二次落脚都确认后才给分。原普通失败扣 50 分，超时扣 100 分。现接入 `stepping_exit_left_front_return`。左前足在六桩终点台完成第二次落脚后，连续失去终点台确认支撑超过 0.20 s，开始扣 12 分/秒，恢复连续 40 ms 有效承重后停止扣分。确认第三次落脚后该项结束。在第三次落脚前、左前仍失撑时失败，按超时档扣 100 分。六桩重置诊断输出前足有效落脚次数和左前失去确认支撑的时长。奖励由 36 项增加至 37 项，Actor/Critic/Action 为 105/381/12。已有检查点可用新进程续训。
+
+使用本机 Conda mjlab 解释器运行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest pointleg.tests.test_stepping_free_gait.FootHeightAndBodyProgressTest.test_reset_recomputes_knee_ceiling_from_spawn_geometry_and_clears_pending_credit`，45 项 CPU 单测通过，用时 30.205 s。用同一 CPU 夹具构造失撑摔倒，确认失败扣 100 分及日志 `exit_front_landings_fl_fr=2,1 exit_left_front_unloaded=0.100s`。实际策略表现待续训和物理回放确认。
+
+## 2026-12-07 六桩终点加重前倾与总倾角惩罚
+
+终点台仍可执行短补步。进入六桩停稳阶段后，`stepping_exit_balance` 权重从 −40 调至 −80，维持 10° 免罚和 25° 满额。六桩停稳的前倾在 `stepping_body_pitch` 原有代价上乘以 5，前倾 3° 内免罚，15° 时扣 30 分/秒。奖励共 37 项，Actor/Critic/Action 为 105/381/12。已有检查点可用新进程续训。
+
+使用本机 Conda mjlab 解释器运行 `python -B -m unittest pointleg.tests.test_stepping_free_gait.BodyPitchTest pointleg.tests.test_stepping_exit_success.ExitSuccessTest.test_exit_balance_penalty_charges_roll_and_pitch_only_while_settling pointleg.tests.test_stepping_exit_success.ExitSuccessTest.test_six_stone_brakes_at_center_even_without_final_foot_or_coverage`，7 项 CPU 单测通过，用时 0.440 s。实际策略表现待续训和物理回放确认。
+
+## 2026-12-08 六桩终点左前补步对齐奖励
+
+原六桩前足对齐最高 1 分，停稳阶段逐足失撑扣 20 分/秒，左前保留支撑也可完成停稳。将 `stepping_exit_front_alignment` 权重从 1.0 提到 6.0，并记录左前第二次落点。用右前第二次落点作基准，奖励等于 6 分乘以第三次落脚消除的纵向超差比例，再乘落点质量。已在 3 cm 容差内或落脚没改善纵向超差时不给额外分。终点台上短步对齐可得满额，保留两种落脚先后和原停稳成功条件。奖励共 37 项，Actor/Critic/Action 为 105/381/12。已有检查点可用新进程续训。
+
+使用本机 Conda mjlab 解释器运行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest pointleg.tests.test_stepping_free_gait.FootHeightAndBodyProgressTest.test_reset_recomputes_knee_ceiling_from_spawn_geometry_and_clears_pending_credit`，46 项 CPU 单测通过，用时 28.956 s。覆盖 2 cm 短步对齐、未改善、已对齐、落脚先后、一次性结算及回合重置。实际策略表现待续训和物理回放确认。
+
+## 2026-12-08 六桩终点前翻失败
+
+原摔倒失败扣 50 分，左前失撑失败和超时扣 100 分。六桩进入停稳阶段或双前足已在终点台确认过落脚后，发生物理失败时，若前翻角至少 45° 且向前翻倒为主，按 `stepping_failure` 基础权重的 3 倍扣 150 分。失败档位取较重值。训练奖励共 37 项，Actor/Critic/Action 为 105/381/12。已有检查点可用新进程续训。
+
+使用本机 Conda mjlab 解释器运行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait.TimeoutFailureTest`，50 项 CPU 单测通过，用时 30.245 s。覆盖进台和停稳前翻、侧翻、后倾失撑、进入终点前摔倒、四桩和超时。实际策略表现待续训和物理回放确认。
+
+## 2026-12-10 六桩四足支撑锁定
+
+`PointLeg-SteppingStones-v0` 增加六桩全覆盖、机身入台、四足同时在顶面有效承重 40 ms 后的停稳锁定。锁定纵坐标作为停稳参考，下次策略输入的速度指令为零。取消锁定当步及之后的前足补步、前足落点对齐、左前回落和后足前后对齐计分，逐足失撑立即按原权重扣 20 分/秒。保留 1 秒站稳判定和前翻失败配置，当前前翻失败档为 −100。训练、Play、自由步态 Sim2Sim 的速度和锁定判定已同步。增加终点阶段指标、Play 重置诊断及 Sim2Sim CSV 字段。策略接口保持 105/381/12。
+
+使用 Conda `mjlab` Python 执行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_stones.SteppingStoneLogicTests.test_partial_reset_only_clears_selected_exit_holds pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest`，52 项 CPU 测试通过。未启动训练、物理仿真或固定六桩 20 回合验收。
+
+## 2026-12-10 Play 终点锁定与站稳诊断
+
+`PointLeg-SteppingStones-v0` 的 `POINTLEG_TRACE_RESETS=1` 回放记录器使用实际物理子步判定，记录锁定前各条件未达标累计时间、最长连续锁定资格时间，以及锁定后支撑、倾角、机身线角速度、足速各自未达标时间。该记录器仅在 Play 显式启用时分配和累计数据。判定阈值、奖励、观测和动作接口沿用原值。
+
+执行 `python -B -m unittest pointleg.tests.test_stepping_exit_success`，50 项 CPU 单测通过，包括分别统计锁定前覆盖、支撑与锁定后五类条件、打印和回合重置。未启动 Play、物理仿真或训练。
+
+## 2026-12-10 固定六桩 Play 诊断场景
+
+在 `PointLeg-SteppingStones-v0` 的 Play 配置支持 `POINTLEG_PLAY_COMPETITION_SIX=1`，复用比赛地形预设，固定 6 桩和 10 cm 间隙并关闭等级随机。训练和默认 Play 继续使用原配置。`python -B -m unittest pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest` 的 3 项 CPU 配置检查通过，未启动物理回放。
+
+## 2026-12-10 六桩终点前翻重置漏罚修正
+
+固定六桩 Play 日志出现 `bad_orientation`，六桩覆盖 6/6、四足锁定资格连续时间为 0、重置时总倾角 60.80°。修正 `stepping_failure_reward` 将该终止视作物理失败来源之一，沿用前翻方向、角度、阶段范围及权重。终止阈值、停稳判定和观测尺寸沿用原配置。使用 Conda `mjlab` Python 执行 `python -B -m unittest pointleg.tests.test_stepping_exit_success`，51 项 CPU 测试通过。未启动训练或物理回放。
+
+## 2026-12-10 六桩终点右前和左后失撑惩罚
+
+六桩新增右前第二次和左后第一次有效出口落脚后失撑惩罚，每条腿 −60 分/秒，无失撑宽限。锁定四足可叠加原逐足 −20 分/秒。右前计数复用现有有效落脚和离地去重规则，在四足锁定后也可完成第二次计数，前足对齐奖励仍按原锁定条件关闭。新增两条奖励和两个达到落脚门槛的回合比例指标。只适用于六桩，保持 105/381/12。
+
+使用原 Conda `mjlab` Python 运行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_stones.SteppingStoneLogicTests.test_partial_reset_only_clears_selected_exit_holds pointleg.tests.test_stepping_free_gait.FreeGaitConfigurationTest`，59 项 CPU 测试通过。覆盖首子步扣分、低载荷、恢复、锁定前后和非六桩隔离。未启动训练或物理回放。
+
+## 2026-12-11 六桩匀速过台与地面停稳
+
+六桩继续以原回合指令过终点台，改用台后的 1.20 × 0.80 m 区域逐足依次下台。全桩覆盖及每足上台承重确认是合法地面接触的前提。四足及机身中心进区且同时承重 40 ms 后切零，原姿态和速度条件连续满足 1 s 即成功。训练和 Play 自动重置，自由步态 Sim2Sim 成功后自动回到入口并记录回合序号。坡降仍使用现有 20 cm 几何。取消七项在台面引导补步或留台的奖惩，新增每足首次下台 +2，保留终点地面通用失撑和停稳奖惩。现为 34 项奖励，维度 105/381/12。
+
+在 Conda `mjlab` 中运行 `python -B -m unittest pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait pointleg.tests.test_stepping_low_clearance pointleg.tests.test_stepping_stones.SteppingStoneLogicTests.test_partial_reset_only_clears_selected_exit_holds`，157 项 CPU 单测通过。覆盖落脚合法性、合力、混合支撑、进区与切零时序、低机身失败、地面稳定重置、二四桩隔离、部分重置和 Sim2Sim headless 循环时长。实际物理回放与 20 回合策略验收待执行。
+
+## 2026-12-13 PointLeg-SteppingStones-v0 起步饱和与下台侧翻
+
+针对 train_2 起步先动后停、六桩 0/256，在 src/pointleg/mdp/startup_hold.py、mdp/stepping_stones.py、config/stepping_stones.py 调整 34→44 项：0.5 s 内 −140/−180 每秒及每次 −20 改为各腿 −15/s、双前额外 −15/s，四足合规 +12/s，足位/姿态/关节速度/机身运动最高 −12/−8/−4/−6 每秒，保持和规范首步各 +5。放行后右前等待 −60/s、−20/次改为 −12/s、−2/次。起步结束违规前足须回入口确认。config/rl_cfg.py 和 rsl_rl/runners/stepping_stones_runner.py 接入起步均值超过 ±3 的正则梯度。训练和 sim2sim/stepping_stones_replay.py 的六桩下台 0.35–0.45 改为远沿前 65～35 cm 线性降到 0.18 m/s，距离/速度 20/8 降至 8/3，暂停低速罚，平滑降低 20 cm 高度参考，横滚和滚转速度最高 −25/−10 每秒，落地每足 +2 改为前 +5 后 +8，终点侧翻 −50 改 −100，停稳规则和接口不变。具体规则见同日奖励说明。
+
+写入时 E 盘曾报无可用空间，训练配置被截断，清理三个可再生成的单测 pyc 后恢复配置，改动前与训练留存 3.12 字节码反汇编指令、参数比对一致。原 .venv，PYTHONPATH 指向 src、mjlab/src 及项目根，运行 python -B -m unittest -q pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait pointleg.tests.test_stepping_low_clearance pointleg.tests.test_stepping_stones.SteppingStoneLogicTests.test_partial_reset_only_clears_selected_exit_holds pointleg.tests.test_stepping_leg_follow，207 项通过。用 _TransferEnv 和注册 runner 在 CPU 离线加载 2026-12-12_00-46-28_train_2/model_5998.pt（SHA256 db986ae04a877d3362f1c614c89bc6f8797900e09a000dc4cfdf6ef301791fcd），恢复 5998 轮、课程 2、窗口 256、17 份优化器状态。未启动仿真、正式训练和策略回放。
+
+## 2026-12-13 分离带栏崎岖与轮胎专项
+
+用户要求减少训练任务之间的干扰并按比赛解读第 5.7 节建立可压缩的轮胎阵。PointLeg-RoughMixed-v0 的普通、带栏、轮胎由 5% / 35% / 60% 调整为 25% / 75% / 0%，按组取整，子类 13% / 12% / 39% / 36%。不再创建轮胎实体。PointLeg-Rough-v0 不变。独立 PointLeg-TireArray-v0 默认 32 环境、30 秒、pointleg_tire_array。保留 45/325/12 接口。旧 2×7 刚性环柱改为 2×4，每胎 6.2 kg 可自由移动，下胎体 3.8 kg，上侧六个被动扇区各 0.4 kg，行程 20 mm，标称刚度 5000 N/m、阻尼 75 N·s/m、摩擦 0.8，训练刚度 4000～6000、摩擦 0.65～1.00。
+
+轮胎只给正 X 指令，出生偏差 ±0.30 m，重置恢复位姿。十级课程 1～4 排、55～165 mm，仅当前上限级最近 100 个有效回合成功率达到 80% 才解锁。短边首排承重、对侧出阵、稳定 0.5 秒。每排首次承重 +1、完整通过 +5、推移代价权重 −0.5。阵外同时两足接地失败，孔内落地及进出过渡暂按开发口径处理。避免推胎的位移 50 mm、倾斜 15° 为训练约束。全高回放和固定评估、诊断指标及操作见 [专项说明](../docs/TIRE_ARRAY_TRAINING.md)。
+
+入口为 src/pointleg 下 __init__.py、config/mixed_obstacles.py、config/rl_cfg.py、terrains/mixed_obstacles.py、mdp/mixed_obstacles.py、mdp/tire_array.py、mdp/curriculums.py、config/evaluation.py、evaluate.py、transfer.py 和 tools/训练命令生成器.html。首轮地图回归中楼梯和梅花桩的四处 4×4 旧断言不符实际配置，仅更新测试预期。最终 85 项非仿真检查通过，另做场景静态编译和临时目录离线迁移，详见[验证记录](06_validation.md)。原 2026-10-26_10-30-32/model_3500.pt 的 SHA256 为 175dae0b70724df1d797bdaaa0331b8cfb3dac7fa10ccfda390398ea5dc3a3e7。只迁移 Actor 和 Critic，重置优化器、全局步数和课程。启动新进程后生效，未启动仿真、训练或回放。实物标定、裁判边界、显存与固定集通过率未验证。
+
+## 2026-12-13 命令工作台分页和 Sim2Sim 集成
+
+为减少查找命令和手工拼接参数，`tools/训练命令生成器.html` 从依赖单个 PT 路径的七张卡片调整为 11 页本地工作台，适用于当前注册的 11 个点足任务。加入从头训练、调试、专项评估、Sim2Sim、ONNX、S2、诊断和项目工具。保留续训、四种回放快捷复制、TensorBoard 和迁移，修正 Viser 未显式指定查看器的问题。训练常规默认值仍为 512 环境、1000 轮、train_1，轮胎阵未填环境数时用 32。增加路径校验、命令搜索、收藏、复制历史、深浅主题和 PowerShell 脚本下载。详见[训练操作](04_training_workflow.md)和[仿真工具](05_sim2sim_and_tools.md)。
+
+HTML 的 SHA256 从 2ae50e3fcb6693b42a8c5c8468bfa6b4f5fb76a704bbe596edeb0503b0f4cb4b 变为 24ba7f5e28da16771e05b3f9d7073c787401aaa37688d9ccd9f56f9948e86a1b。运行 `node --test tools/tests/command_generator.test.cjs`，5 组检查通过。另用临时 Node 脚本覆盖 168 组有效命令与 25 组无效输入，PowerShell Parser 对单行和含目录前缀的多行命令解析成功且主体参数一致。通过项目 .venv 中的 tyro 解析 76 组参数，按源码 AST 提取 argparse 定义核对 60 组参数。无界面 Chrome 分别以 320、390、768、1024、1440 像素宽度检查 11 页，验证换页、四条回放快捷命令、收藏恢复、主题、搜索、路径传递、复制内容和脚本内容。复制与下载用浏览器内测试替身截取，未写入用户剪贴板。检查输出在本轮终端，未生成训练报告。
+
+仅使用构造的模型路径，未加载检查点、同步依赖、执行生成的命令、启动训练、Viser、物理仿真或策略验收。未调整观测、动作、日志指标和检查点格式，不影响正在运行的进程。重新打开或刷新 HTML 即可使用。
+
+## 2026-12-13 统一最高难度回放
+
+为避免回放重置后切换到简单场景，将原来仅梅花桩支持的回放预设换成所有 11 个已启用任务共用的 `--hardness_final True`，默认 `False`。按用户确认，训练的 `--competition-six` 和 `--competition-six-curriculum` 保留。旧回放参数会提示新用法。入口为 `src/pointleg/run.py` 和 `src/pointleg/play.py`。后者对回放配置副本复用六桩预设，或在 Rough、RoughMixed、TireArray、Crawl 上将生成器从五档固定为最高难度单档，去掉随机切换地形，混合崎岖只留带栏，匍匐只留最低杆。Flat、HighStep 仍为平地。高程和跳跃保留完整地形表，`mdp/elevation.py` 只选最高档的楼梯和坡道，`mdp/jump.py` 只选带墙第 24 档。详见[操作说明](04_training_workflow.md)。
+
+[验证方法](06_validation.md)中的帮助命令通过。设置 `$env:PYTHONPATH=(Resolve-Path src/pointleg/tests).Path`，使用项目 Python 执行 `-X utf8 -B -m unittest -v`，24 项检查通过。覆盖 test_play、梅花桩回放和两个训练预设、地形映射、楼梯与坡道配对、跳跃、崎岖和轮胎回归。首轮两项训练预设检查因旧夹具删除已不存在的 fixed_gait 失败，改为直接给测试环境传入命令生成的训练配置，并复用关节重置替身后通过。命令生成器的策略回放页和续训页快捷命令同步更新。Node 测试 5 组通过，另用 Node 检查两个脚本语法和 132 组任务、策略来源、查看器及开关组合。输出见本轮终端。play.py 的 SHA256 为 63d326aab82ff088a470646a358b4740bbfe0f238347af2ee3c1ebbcc379d342，HTML 为 94d7aa6f9a2ab09e6348aa4a930a32176dc522c29a3b278ab1383858fa567cfd。
+
+未加载检查点，未启动物理仿真、查看器、训练或策略验收。观测、动作、检查点格式与训练指标不变。重新启动回放或刷新 HTML 生效。
+
+## 2026-12-13 训练跟随各地形当前解锁上限
+
+用户进一步要求训练和回放统一参数，并确认训练保留混合地形分配，各类地形分别升级。本条取代上一条中保留旧训练参数的决定。11 个已启用任务从 `src/pointleg/run.py` 进入 `src/pointleg/train.py`。训练省略或显式传 `--hardness_final False` 保持原选档规则。启用后每次重置直接用该地形当前已解锁的最高档，失败不降，已开始的回合不被中断。两种旧梅花桩开关均提示改用统一参数。回放开启同一选项仍固定最终场景。命令生成器的训练与快捷回放可独立选择。
+
+训练前后差异见[任务与地形](03_tasks_and_terrains.md)。`src/pointleg/mdp/stepping_stones.py` 保留当前最高档 256 回合、80% 的二桩至四桩至六桩解锁条件，开启时取消个体降级。`mdp/elevation.py` 和 `mdp/jump.py` 保持方向及障碍类型分配，各自使用上限。`mdp/curriculums.py` 的崎岖课程在开启后从共享窗口改为各类独立窗口，保留 100 回合和 80% 门槛。匍匐保留超过半块地形的升级条件。Flat 和 HighStep 仍是平地。原有观测、动作、奖励及权重结构不变。
+
+`src/pointleg/__init__.py` 将 Rough、RoughMixed、TireArray 和 Crawl 注册到 `rsl_rl/runners/terrain_runner.py`，检查点 infos 增加 terrain_curriculum。梅花桩、高程、跳跃继续使用专用 runner 的原状态。开启最高档续训会在读取上限后重置首回合。旧检查点缺失进度及普通训练切换规则见[训练操作](04_training_workflow.md)。已有进程不受影响，续训要重新启动并明确传入 `--hardness_final True`。命令生成器需刷新页面。
+
+按[验证记录](06_validation.md)执行帮助、配置、静态地形、张量课程和临时检查点测试。首轮 42 项中坡道恢复样例把固定高度的楼梯也设为等级 1，读取时按原规则清零。改为只给上下坡设置有效等级并核对窗口后，扩展到 49 项通过。补充普通训练切换和旧检查点回退后共 51 项通过。Node 命令生成器 5 组通过，两个页面脚本和 16 个 Python 文件语法检查通过，相关已跟踪文件的 git diff --check 通过。报告为本轮终端输出。仅使用测试生成的临时检查点，未使用实际训练权重，未启动仿真、查看器、PPO 或策略验收。
+
+本轮 SHA256 记录为 `src/pointleg/train.py` 的 `9230CDD4E561E27D4AE2140CA568BC1B330E486A5531D1013664E8BDDE033C58`，`src/pointleg/mdp/curriculums.py` 的 `7A2F98FA7D31257A52842609D34B64A9FB45488B8750FEB0F6A48C045EDD1D5C`，`src/pointleg/rsl_rl/runners/terrain_runner.py` 的 `1A7CCE90CA0F4A303D639193EE8119F123CD243C45231E1A917718F931618D13`，`tools/训练命令生成器.html` 的 `A883DABB18C8DDFF08F4BA4FB2469F23240F196DB783BD03BD1E0CD014BE179D`。
+
+## 2026-12-14 PointLeg-SteppingStones-v0 修复起步违规延续和右前跨缝反馈
+
+train_3 第 8001 至 8200 轮，前足有效进展和左前首桩确认持续为零。src/pointleg/mdp/startup_hold.py 删除返台要求，mdp/stepping_stones.py 在 0.50 s 后重新确认桩面 40 ms，左前首桩承重立即停止右前扣分。错过首桩时右前确认二号或更远、左前确认三号或更远、放行后等待满 1 s 任一条件结束等待，不补发干净首步。两处 stepping_stones_replay.py 同步判定。
+
+src/pointleg/config/stepping_stones.py 的奖励从 44 到 46 项。缝上 5 cm 净空与原低空罚取大，提前下降最高 −15/s，深度罚 −20 改 −40/s，同侧跨下一桩额外 +1 至 +2。新增 Episode_Metrics/stepping_startup_wait_expired 和 Episode_Metrics/stepping_fr_2_to_4。接口与失败条件不变。验证命令和范围见 [验证与排查](06_validation.md)，先通过 211 项，扩展后相关 26 项通过。报告为本轮终端输出。没有修改环境、启停训练或执行物理回放。
+
+本轮 SHA256 为 mdp/stepping_stones.py 的 E6D6BE158EDA2928D894F046A0AA131AAC17FC07AB8AFDA0C9557C9C7A0CECD3，mdp/startup_hold.py 的 D3F5389B2D251EAFE1F101F11635E78ED6A299DB4BA1451CDBEC7E544A517156，config/stepping_stones.py 的 FEA79A28BAC0AC60CFD99271A08BF5A09CF4E045BC604E73B4D6FECEDA9BBA85。
+
+## 2026-12-14 梅花桩 train_4 续训完成
+
+PointLeg-SteppingStones-v0 使用 12 月 13 日已记录的起步姿态正则与分桩统计。原 2026-12-13_01-10-46_train_3 日志停于 8640，8997 未生成。原目录后续已不在原路径，基线使用启动前提取的事件数据。12 月 14 日从 model_8600.pt 完整恢复，命令为 pointleg train PointLeg-SteppingStones-v0 --log-root logs/rsl_rl --env.scene.num-envs 512 --agent.logger tensorboard --agent.upload-model False --agent.resume True --agent.max-iterations 2000 --agent.load-run ^2026-12-13_01-10-46_train_3$ --agent.load-checkpoint ^model_8600\.pt$ --agent.run-name train_4。未使用 hardness_final。10:26 至 14:44，2026-12-14_10-26-59_train_4 的 8600 至 10599 连续 2000 轮，退出码 0，检查点与事件标量有限。
+
+本进程加载 44 项奖励，未采用其后写入的 46 项版本。末 300 轮与基线末 300 轮对比，四足起步支撑 4.48→13.53 ms，干净起步仍为零，混合成功率 49.57%→49.81%。累计二桩约 97.77%，四桩约 7.98 万回合零成功，六桩未采样。单独的 2026-12-14_10-45-15_train_3 从 model_5998.pt 采用新版和最高难度，截至 7745 轮末 300 轮覆盖率 97.84%，后足落地与锁定均为零。未执行独立回放或实机验收。报告见 D:\AI\codex\2026-12-13\new-chat\outputs\梅花桩续训审查.md。
+
+源 SHA256 d4832c690ac07a90199f6b22cc287564bf257af8613b8971cdb9bd23acd31b77，输出 model_10599.pt SHA256 d7b41fa910184b4753d141729fdcb7d1571f23e0c4b1bbdbde6f150b1e7128f5。
+
+## 2026-12-14 PointLeg-SteppingStones-v0 摆动高度与左后五号桩进台
+
+核对 2026-12-14_10-45-15_train_3/model_7997.pt（SHA256 BCA9DBE02F83B7459A358DA8980B0B2A0BF4EAA214C94161322EBAB48888ED9C）同目录 TensorBoard 末 300 轮与参数。全回合最高足底净空均值 23.94 cm，左后缝内下沉 61.82 ms。原指标不能只归因于五号桩。src/pointleg/mdp/stepping_stones.py 与 src/pointleg/config/stepping_stones.py 加入按空间位置变化的三次贝塞尔高度上限，5/8/10 cm，每足最高 −12/s。下降罚由 10 至 5 cm 改为 6 至 4 cm，左后五号桩进台检查 6 cm 净空并将上限从 −15 提至 −30/s。新增三项分段统计。奖励 46→47，命令、重置与策略接口未变，需新进程采用。
+
+最终 CPU 定向测试 218 项通过，命令与边界见 [验证与排查](06_validation.md)。输出见本次终端。没有执行训练、物理回放或策略验收。mdp/stepping_stones.py SHA256 为 6491192FA21482C75AD19ACFC528FBFF4CF7D04117369D2FAD36D4E51BB61D95，config/stepping_stones.py SHA256 为 99A2C522E4F139F329FA1151F91A2097CE1B8E4811B220F2C336A9F07346C588。
+
+
+## 2026-12-14 修复 PointLeg 入口与轮胎函数
+
+梅花桩回放启动时任务注册报告 ring_spec 未定义。轮胎函数名被改为 c，已恢复为 ring_spec。轮胎文件和 transfer.py 被保存为 GBK，已转换为 Python 默认的 UTF-8 并保留原内容。run.py 多出的第二个模块字符串导致 future 导入位置错误，删除该重复字符串。轮胎几何、课程和训练参数未变。
+
+项目虚拟环境的 pointleg play PointLeg-SteppingStones-v0 --help 参数正常显示。test_play 和轮胎配置针对性检查共 6 项通过。用户指定 model_6997.pt 路径存在，未加载模型或启动仿真。已运行进程需重启后使用当前代码。训练指标未变。
+
+## 2026-12-14 PointLeg-SteppingStones-v0 向前摆动与完整进台
+
+针对 train_3_2 后期 5→出口落脚确认降至 0.29% 及用户观察的后上方绕行，统一足端高度上限 10 cm，新增 −10/s 回撤项、−6/s 近顶面下降速度项和每后足最多 +2 的一次性安全进台进度。最后两根桩的后足进台净空反馈改为台内 5 cm 平滑释放，六桩后足首次有效上台 +2→+6。下台速度与姿态奖励等全覆盖、四足分别确认上台后开启；按用户要求进台失败统一 −80、下台失败 −40，近沿前触底保留进台档。常规 Sim2Sim 同步指令，原地面接触合法条件、成功判定、接口不变。奖励数 47→50。
+
+通过 223 项 CPU 定向测试，命令见 [验证记录](06_validation.md)，未运行物理回放或启动训练。mdp/stepping_stones.py SHA256 ADD6D984CA3D70CCC0446926865DFE78A54CED3681DBCD983724D94B9617EAE7；config/stepping_stones.py SHA256 CD023D875BB84E348CCCCA4B86E0EC9039A5CD3BBD8BAA9A12AC6F0CCF975A7E；sim2sim/stepping_stones_replay.py SHA256 11EDF94E6AADACF197CD176EDB830ED69CCE6882E2F3E9C5F5ED94B6205CB602。
+
+## 2026-12-15 六桩下台过程反馈
+
+PointLeg-SteppingStones-v0 训练奖励由 50 项增至 52 项。第 14399 至 14698 轮中，四足分别确认上台的比例已达 97.52%，左右前足落地确认率仅 4.67% 和 0.57%，双后足为零。bad_orientation 成为主要终止项，旧指标不足以区分终止时的俯仰和横滚。为在连续 40 ms 落地确认前提供反馈，仅在六桩全部覆盖、四足分别确认上台、仍在行进且机身已到终点台远沿前 65 cm 以内时应用以下调整。
+
+- stepping_dismount_progress 每足每回合最多 4 分。足底在合法台后地面区域内，从台面向地面下降的高度比例乘以姿态系数。总倾角不超过 15 度系数为 1，到 30 度线性降为 0。要求另有至少两足连续确认承重、无小腿借力，目标足在空中或已合法承重，尚未完成本足首次地面确认。只支付超过该足历史最佳分数的部分，失败控制步无正奖励。
+- stepping_dismount_pitch_rate 在机身低头且继续向前转动时，对沿朝向横轴的角速度超过 0.6 rad/s 的部分按平方扣分，2.5 rad/s 达到每秒 12 分上限。抬头恢复不扣此项。
+
+原有每只前足和后足首次落地奖励仍分别为 5 和 8 分。地形、速度指令、终止、合法接触、锁定及连续稳定 1 秒的通关条件不变。只改训练反馈及日志，未改变 105/381/12 接口或回放。原自由步态检查点可续训，新进程生效。
+
+观察 Episode_Metrics/stepping_dismount_best_fl、fr、rl、rr 对应四足历史最佳加权下探分数（各 0 至 1），结合 Episode_Metrics/stepping_exit_floor_landed_fl 等落地确认指标判断有无实际落脚。Episode_Metrics/stepping_end_pitch_deg 是回合末有符号俯仰角，正数表示低头。Episode_Metrics/stepping_end_abs_roll_deg 是末帧横滚角绝对值。末帧数据包括所有结束原因。
+
+入口为 src/pointleg/mdp/stepping_stones.py 和 src/pointleg/config/stepping_stones.py，SHA256 分别为 3acb5e9777fa101f7c81e2fb3f66babb1f4672cbe79d2d37860ebdcbe215262a 和 03dbd371e83509d32659b3130fdaa2f84d44738846dc47ca3f401a9fc8e1e6bd。项目 .venv 运行 python -B -m unittest -q pointleg.tests.test_stepping_low_clearance pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait pointleg.tests.test_stepping_stones.SteppingStoneLogicTests.test_partial_reset_only_clears_selected_exit_holds pointleg.tests.test_stepping_leg_follow pointleg.tests.test_stepping_startup_hold，226 项 CPU 检查通过。未单独做仿真或回放。09:24 原 train_4 尚在运行，采用旧版 50 项。
+
+## 2026-12-15 PointLeg-SteppingStones-v0 六桩改为台上停稳
+
+用户确认无需训练下台，后续切换其他策略。当前任务只确认起点、桩、出口台的合法顶面，台后地面在本回合内仍失败。六桩全覆盖和四足各自 40 ms 上台承重即锁定零指令，四足同时在台上稳定 1 s 才成功。增加正常站高 ±6 cm 成功条件，线速度限制 0.10→0.05 m/s、角速度 0.30→0.20 rad/s。总倾角 15°、足速 0.05 m/s、整理 5 s 不变。增加 exit_height −8/s 和 exit_motion −10/s，移除五项下台专属奖励，52→49。取消下台降高减速、地面奖励、下台 −40 失败档，双前足进台后失败统一 −80。原跨桩、起步、二四桩课程、105/381/12 接口保留。两套 Sim2Sim 终点台停稳同步，常规回放成功后不自动重置或用零动作替代策略，便于手动切换。16:29 最新可见 train_5/model_16200.pt 是旧配置训练输出，任何仍运行的进程须重新启动才采用当前配置，本轮未启停训练。
+
+222 项 CPU 定向测试通过，命令见 [验证记录](06_validation.md)。8 个训练及回放入口/测试文件 AST 解析通过。未启动物理场景、训练或实际策略交接。源 SHA256：mdp/stepping_stones.py 619F7318F1C0DBF2FC6B5063E8BAFEF135FE320E06D2757EB2B1AE137E588CA3，config/stepping_stones.py 2A0D03EE43B611B16047D752272CB5AC90FC4EBF89A7F95C65FEFCF8ADFF011F，sim2sim/stepping_stones_replay.py 18C54E9EF61911AA0C5556B78FE30AD9A5596AD851F105FC75883C1FD055C546，sim2sim/pointleg_sim2sim.py 71D21CC3D19E0B9C85D43D1058FDD71F267A594BC50394499F25508D1ECC45D3，sim2sim_all_work/stepping_stones_replay.py 03B9205CF0B76B8F8EE09B2A7389C23BB1E64282A62775916071E8242813D49C，sim2sim_all_work/pointleg_sim2sim.py D8ED645C68B9F6264752E227D6E2A96C4358040C9DE87E02B4A1B66F368A529F。
+
+
+## 2026-12-15 六桩终点台进台减速反馈
+
+保留台上站稳目标，训练奖励从 49 项增至 50 项。六桩全部覆盖且两前足均已分别确认上台后，机身从台心前 25 cm 向前行至越过台心 5 cm 的区间内，前进距离、正向速度跟踪和支撑后推正分以及低速比例扣分按 smoothstep 平滑减至零。仍保留真实停滞、滑移及反向速度惩罚。速度指令仍按原规则在四足分别确认上台时切零。
+
+stepping_exit_arrival 仅切零时一次结算，最高 16 分。要求机身投影在台内、至少两足在台有效承重、总倾角不超过 25° 且未触发失败。台心纵向距离从 0 到 40 cm 的线性得分占 50%，机身线速度从 0 到 0.6 m/s 的线性得分占 25%，当前台上承重足比例的平方占 25%。该项不替代成功判定。保留原正常站高、四足承重和连续静止 1 秒要求。二、四桩、速度指令、失败金额、回放及 105/381/12 接口不变。
+
+Episode_Metrics/stepping_exit_lock_x_m 为切零时相对台心的实际纵向位置，正值表示超过台心。Episode_Metrics/stepping_exit_lock_speed_mps 为切零时机身线速度大小，Episode_Metrics/stepping_exit_lock_support 为台上同时有效承重的足数。未切零的回合记录零，混合训练时以各自区间均值除以 Episode_Metrics/stepping_exit_hold_locked 均值估算已切零样本表现，锁定率为零时不计算。最终看 Curriculum/stepping_stone_levels/wins_6、Curriculum/stepping_stone_levels/episodes_6 和 Episode_Metrics/stepping_exit_best_stable_time_s。
+
+09:42 启动的旧下台版 2026-12-15_09-42-50_train_5 由 model_14999.pt 恢复，16:37 事件文件路径消失，最后完整输出 16286，退出码非零。该目录已不在原路径。未恢复已取消的下台规则。16:38 启动的独立台上站稳版训练 2026-12-15_16-38-11_train_5 截至 15869 轮约 1.12 万个六桩回合没有成功，末 300 轮锁定时的参考位置按锁定比例折算约为台心前方 30 cm，台上最佳连续稳定时间为零。因此针对过冲修改训练反馈。
+
+src/pointleg/mdp/stepping_stones.py SHA256 f3ef020caeab6e114428fe774b6a2fd460d9440f124a1356bb61b9535a633e6f，src/pointleg/config/stepping_stones.py SHA256 ab2e09af2b24d128cec83e1af6abcd268773aba7fa5753912c1128ee9cd3b9d2。项目 .venv 执行 python -B -m unittest -q pointleg.tests.test_stepping_low_clearance pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait pointleg.tests.test_stepping_stones.SteppingStoneLogicTests.test_partial_reset_only_clears_selected_exit_holds pointleg.tests.test_stepping_leg_follow pointleg.tests.test_stepping_startup_hold，225 项 CPU 检查通过。需要新进程生效。未单独做物理回放。
+
+
+## 2026-12-15 六桩右后足进台对齐与左后足参考门槛
+
+PointLeg-SteppingStones-v0 奖励由 50 项增至 51 项。新增 stepping_exit_rear_alignment，右后足从六号桩首次确认进台后记录 exit_rr_from_six；只有六桩全覆盖、四足当前各自在出口顶面连续有效承重 40 ms、尚未锁定停稳时才结算。足端法向力 ≥8 N 且同腿小腿向上受力 <8 N。左后仍在五号桩时不计分、不以其位置为终点参考。若右后先上台，则等待左后也确认台面承重，按四足当前实际位置评分，不要求右后补步。横向不作对齐；后足 X 绝对误差 ≤2 cm 奖 +6，2–8 cm 线性递减，≥8 cm 无分。每回合一次，停稳后不补分，不新增硬性成功门槛。原进台速度、四足分别确认后的零指令及 1 s 站稳判定、二四桩规则和 105/381/12 接口保持。
+
+入口 src/pointleg/mdp/stepping_stones.py、src/pointleg/config/stepping_stones.py。日志 Episode_Reward/stepping_exit_rear_alignment，Episode_Metrics/stepping_exit_rr_alignment_event 与 Episode_Metrics/stepping_exit_rr_alignment_error_m；没有事件时误差记零，应结合事件比例分析。同步奖励说明与任务记忆。
+
+验证：初版终点、配置及局部重置 CPU 检查 42 项通过；按用户澄清加入等待左后上台逻辑后，最终 7 项定向 CPU 检查通过，覆盖左右后足先后到台、40 ms 弱载荷、双向落点偏差、非六号桩来源、二四桩、重复抬落、部分环境重置和配置权重。使用项目 .venv 的 python -B -m unittest，无物理仿真、Viser 或训练。需启动新训练进程采用奖励，保持原检查点接口；策略效果待实际续训确认。
+
+## 2026-12-16 六桩锁定前左前足失撑反馈
+
+核对 pointleg.xml 的 fl、rl、rr 足端 site 及采集顺序，原后足对齐用的是 rr 与 rl。改用腿名查索引使对应关系显式化，补充右后与左前 X 一致但和左后相差 30 cm 时对齐奖为零的断言。六桩全覆盖、机身投影在终点台内、左前已连续有效承重 40 ms 后，锁定前若左前再失撑，将按 stepping_exit_support 的既有 -20 分/秒结算，恢复有效承重即停扣。锁定后用原逐足计费，切换子步不重复扣。新增 Episode_Metrics/stepping_exit_left_front_prelock_unloaded_s，旧 exit_missing_support_time_s 保留锁定后统计口径。奖励总数、零指令和成功判定维持原值。
+
+运行项目 .venv 的 python -B -m unittest -q pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_stones.SteppingStoneLogicTests.test_partial_reset_only_clears_selected_exit_holds，41 项 CPU 单测通过。未启动物理回放或训练。训练进程 2026-12-15_22-55-03_train_6_1 的存档含后足对齐项，新补的锁定前失撑规则需新进程加载。
+
+## 2026-12-16 六桩终点左前后撤与后腿落点反馈
+
+PointLeg-SteppingStones-v0 从 51 项增至 53 项奖励。新增 stepping_exit_fl_retreat 与 stepping_exit_rr_overshoot。六桩全覆盖、机身投影进入终点台、左前确认台顶有效承重 40 ms 后，左前足相对其台上历史最前确认支撑位置后撤超过 3 cm 开始扣分，10 cm 满额 −30 分/秒。仅确认台面承重可刷新左前参考。右后离开六号桩前缘向终点摆动或已经确认进台后，按左后首次有效进台落点计算前伸距离，5 cm 豁免，12 cm 满额 −30 分/秒。两项均用带容差的平方惩罚。
+
+stepping_exit_rear_alignment 改为分别冻结左后从五号桩、右后从六号桩确认进台的首次落点，按落点世界 X 误差一次结算 +0–6 分，取消四足同时确认和停稳锁定前的限制。需六桩全覆盖、后足落点各自连续有效承重满 40 ms。仍按四足分别确认进台后切零，按连续 1 秒同时满足站稳条件判成功。训练任务入口 src/pointleg/mdp/stepping_stones.py 与 src/pointleg/config/stepping_stones.py，策略接口 105/381/12，续训需新进程加载。同步奖励说明与任务记忆。
+
+验证：项目 .venv 的 python -B -m unittest -q 对终点测试、局部重置测试及自由步态配置测试执行 47 项通过，另执行 1 项二桩、四桩和左后错误来源检查通过。覆盖两后足不同时承重、任一先后顺序、切零后结算、重复扣发控制、左右后足参考、左前悬空前伸与落地后撤、右后摆动和停稳过伸。待正式续训后按固定六桩 20 回合至少 18 回合站稳验收。本次只验证 CPU 测试。
+
+
+## 2026-12-16 六桩终点实际减速与四足停稳
+
+PointLeg-SteppingStones-v0 的六桩终点采用实际速度指令降速。全覆盖且两前足分别确认上台后，在台近沿到台中心用三次平滑插值将目标降至 0.10 m/s，指令减速度不超过 0.8 m/s²。四足分别确认 40 ms 后进入整理并继续降速至零。零指令生效且机身在台内，四足同步承重 40 ms 才锁定机身 XY。连续稳定 1 s 成功，整理超时 5 s。训练、Play 和活跃 Sim2Sim 入口共用速度曲线。现有自由步态策略接口为 105/381/12。
+
+奖励项从 53 增至 56，新增三足支撑、横滚角和前倾角速度项。四足支撑由 +2/s 提至 +8/s，水平奖励由 +2/s 提至 +4/s，失撑逐足在 0.20 s 内升至 −20/s，同步承重可提前结束宽限。终点整理时桩列罚上限 −8/s，进台奖由单次最高 +16 改为两次 +4 与 +12。整机质心凸包裕量和后腿载荷仅作为诊断，支持通过有效样本标记筛选。保持足端落点反馈、成功 +40 和双前足进台后失败 −80。
+
+验证使用本地 Conda mjlab Python，将项目 src 与 mjlab/src 加入 PYTHONPATH。终点、自由步态和局部重置定向套件共 151 项通过。终点诊断、两端减速指令逐控制步一致性和局部重置在最后修正后单独复测 3 项通过。扩展尝试运行整份 test_stepping_stones.py 时，旧测试仍有固定步态字段、60 s 回合和历史出生间距的断言冲突。代码通过 Python 语法解析。未启动训练或物理回放，固定六桩 20 回合至少 18 回合站稳作为后续策略验收。
+
+## 2026-12-17 六桩终点提前减速与持续承重
+
+针对 train_9/model_33800.pt 对应训练在末 300 轮约 98% 的分别上台指标、零同时四足承重和零成功，提前六桩减速区 20 cm。减速段从近沿前 20 cm 至台内 20 cm，行进限斜率保留 0.8 m/s² 和 0.10 m/s 接近目标。四足分别确认后下一控制步使用零指令。训练和 Play 复用终点判定，活跃 Sim2Sim 的减速与切零时机同步。
+
+提前三足 +2/s、四足 +8/s 的支撑反馈，减速起少于三足时每缺一足扣 20 分/秒。整理宽限内也适用这个下限。每条后足首次确认只给 +3，首次四足同时台面承重 40 ms 再给合计 +6，后足对齐最高 +6 也等待该窗口。原正分上限、56 项奖励、二四桩规则和 105/381/12 接口保持。质心裕量仅记录日志。训练、物理回放和策略验收均未执行。
+
+验证通过 153 项定向 CPU 单测，覆盖提前减速、训练与 Sim2Sim 指令一致性、同一步切零、台上共同承重计时、奖励一次性结算、两足失撑宽限、部分重置和二四桩兼容。使用本地 Conda mjlab Python，以 src 和 mjlab/src 为 PYTHONPATH 执行 `python -B -m unittest -q pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait pointleg.tests.test_stepping_stones.SteppingStoneLogicTests.test_partial_reset_only_clears_selected_exit_holds`。
+
+## 2026-12-17 六桩终点站姿反馈
+
+检查现行源码和本地 train_10_1/model_36699.pt 所属事件文件。末 200 轮的四足承重确认和锁定指标均值约 0.889、0.885，最长连续站稳指标约 0.037 秒，六桩累计成功日志为零。未确认截图对应这一检查点。原有站稳标准允许总倾角 15°，没有前足纵向对齐及足间宽度条件。髋展关节镜像代价无法衡量对称外扩。
+
+六桩零指令下四足锁定后新增 `stepping_exit_stance_shape`，总倾角 4° 到 10°、双前足纵向错位 3 到 10 cm、最宽足对超出桩列间距 4 到 12 cm，三项平方扣分，各最多 5 分/秒。终点位置、减速、承重和成功门槛沿用，质心裕量继续只做诊断。奖励数 56→57，训练接口保持 105/381/12。Play 重置日志和 TensorBoard 增记锁定后末次有效采样的倾角、前足纵向错位与站宽超量。
+
+使用本地 Conda mjlab Python 和项目 src、mjlab/src 执行终点及自由步态套件与定向部分重置测试，154 项通过。验证了锁定前无该扣分、倾角和两项足端偏差扣分、姿态恢复停扣、部分重置及短课程兼容。未启动训练或物理回放，截图所示姿态改善程度待续训验证。
+
+## 2026-12-19 六桩终点右前足补步与对齐成功门槛
+
+针对 train_1/model_44300.pt 末 300 轮前足纵向错位均值 27.52 cm、四足锁定率 98.59%、最近 256 回合无成功的情况，锁定零指令四足连续承重 40 ms 时的左前足 X 参考。允许右前足在锁定后 0.5 s 内向前补步，符合三足支撑、左前保持位置、倾角及摆动方向条件时右前失撑由 −20/s 降为 −4/s，运动惩罚暂免该足速度。确认四足承重后按历史最优前足对齐质量增量结算 +12 上限。原前足错位代价扩展至 40 cm 满额 −12.5/s。
+
+按用户确认，将双前足纵向错位与各自距锁定左前足 X 的误差均不超过 3 cm 纳入六桩成功条件。已经锁定后失撑或错位可恢复，连续 1 s 成功计时重新累计。同步 Play 与有效 Sim2Sim 六桩结束判定。新增初始右前落后距离和末次确认对齐标记，Play 输出对齐门槛未满足时长。58 项奖励，Actor/Critic/Action 维度保持 105/381/12。
+
+本地 Conda mjlab Python 定向 CPU 测试 159 项全部通过，包含终点、自由步态及部分重置。边界浮点容差与完成对齐后恢复完整失撑扣分再进行 4 项定向复测，全部通过。尚未启动后续 PPO 或物理回放，六桩 20 回合策略验收待续训检查点。
+
+## 2026-12-19 六桩终点减速区整体后移
+
+按用户澄清，PointLeg-SteppingStones-v0 以 train_2 最后 300 轮平均锁定偏移 −33.52 cm 为依据，沿行进方向移动减速曲线 33.5 cm。src/pointleg/mdp/stepping_stones.py 的 EXIT_BRAKE_LEAD_M 从 +0.20 调至 −0.135 m，训练、Play 和 sim2sim_all_work/stepping_stones_replay.py 共用。减速段从相对台心 −60 至 −20 cm 平移到 −26.5 至 +13.5 cm。撤销中间方案的台心位置门槛与 25% 推进反馈下限，恢复全覆盖且四足分别确认上台即切零的判定。提前切零可能跳过减速段。需重启进程使用，兼容原检查点。
+
+本地 Conda mjlab Python -B -m unittest 执行 test_stepping_exit_success 中 6 项定向 CPU 测试，均通过，覆盖曲线位置、限斜率、回退、防提前触发减速、四足提前切零、支撑反馈及 Sim2Sim 一致性。实际停车偏移待训练及物理回放验证。
+
+
+## 2026-12-19 梅花桩四足摆动速度约束
+
+用户确认前腿现有速度合适，四腿统一约束，关节和足端都参照前腿。槽位6 model_48299.pt 标定得左前14、右前10次有效摆动，三个关节及足端固定参考 2.269962、6.288176、6.722887 rad/s、2.216093 m/s。新增 stepping_swing_joint_speed −12/s 与 stepping_swing_foot_speed −8/s，110% 到150%平方递增，按腿最严重关节与足速积分。58→60 项，105/381/12 保持。sim2sim trace 扩充并修复已删除的旧守卫字段读取。实际运行 tools/calibrate_stepping_swing_speed.py --output artifacts/stepping_swing_reference_48299.json，五个固定速度，6/6全覆盖且均整理超时；原始 CSV 同名。190项当前自由步态回归、11项定向标定速度和积分检查通过（部分重叠）。历史固定步态额外43项报错于旧测试配置 fixed_gait 删除。未启动 PPO，续训后需做20回合验收。
+
+## 2026-12-22 梅花桩新版合入 rc_mjlab_integrated
+
+按用户要求将 RC_WheelLeg-main/05_software/train/rc_mjlab 的梅花桩更新合入融合版本。合入前后核对 pointleg、工具、测试、mjlab/src 和 Sim2Sim Python 文件，除融合版共享入口和其高墙模块外，相关 Python 源码一致。复制新版配置、MDP、SwingSpeedTracker、回放器、标定工具、4 个相关测试文件及奖励/电机说明和历史记忆；56→60 项奖励，终点对齐 3 cm，进台 13.5–53.5 cm 减速，维度 105/381/12。共享入口仅切换槽位 6，从 model_16997.pt 到 model_52297.pt（SHA256 b93d2ae1797326ebcc8a0578a3cece5edce28c30ff555b91a714386c82a93ea0），另复制标定参考 model_48299.pt 及其 JSON/CSV。原融合版文件备份在 archive/stepping_stones_merge_20261222_before。run_models.cmd 新增同级原项目 .venv 回退以适配本机。
+
+使用 D:/tool/miniconda/envs/mjlab/python.exe、融合版 src 与 mjlab/src 执行 `python -B -m unittest -q pointleg.tests.test_stepping_exit_success pointleg.tests.test_stepping_free_gait pointleg.tests.test_stepping_swing_speed pointleg.tests.test_stepping_startup_hold pointleg.tests.test_stepping_leg_follow pointleg.tests.test_stepping_low_clearance pointleg.tests.test_stepping_stones.SteppingStoneLogicTests.test_partial_reset_only_clears_selected_exit_holds`，257 项通过。任务注册、奖励数及四项新增权重核对通过，两个已复制检查点通过原生安全加载及 CPU 单次 Actor 推理（105 输入、12 有限输出），SHA256 与来源一致。未启动 PPO、物理回放、GUI 或硬件验证。
+
+融合版 `run_models.cmd --help` 实测退出码 0，列出 PointLeg-SteppingStones-v0 及 --multi-policy、--stepping-trace 等参数，确认本机虚拟环境回退可启动 CLI；未打开 GUI。
+
+2026-12-22 为支持将整合文件覆盖合并到原 rc_mjlab，run_models.cmd 优先查找当前项目 .venv/Scripts/python.exe，并保留其余回退路径。源与融合版 pyproject.toml 和 uv.lock 的 SHA256 分别一致，原有 uv 环境可保留。实际覆盖操作尚未发生。
+源码路径检查表明，两个项目位置的启动器均能定位原项目的 uv .venv。原项目 `uv run --no-sync` 使用工作区缓存成功定位 Python，torch、mujoco、tensordict、rsl_rl、pynput 均可找到；内嵌 mjlab 的依赖配置和锁文件哈希也分别一致。跳过 mjlab/.venv 与 .runtime 可保留已有虚拟环境。
+
+## 2026-12-22 两份项目训练命令生成器适配
+
+用户询问原项目 tools/训练命令生成器.html 是否适配融合版。核对两处 HTML 初始哈希及任务注册、UV 参数和实际 Sim2Sim 入口。补齐高墙、匍匐及梅花桩操作提示和新版 model_52297.pt 单模型快捷回放。旧梅花桩检查脚本仍含过期 123/399 维断言，生成器改为定向 CPU 单元检查，实际脚本本身未更改。两个项目生成器、回归测试文件同步一致。两处分别执行 `node --test tools/tests/command_generator.test.cjs`，各 6 项通过；原项目现有 UV 环境执行 `uv run --locked --no-sync python -B -m unittest -q pointleg.tests.test_stepping_swing_speed`，7 项通过。未运行仿真、PPO 或完整策略回放。

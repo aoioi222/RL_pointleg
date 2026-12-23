@@ -1,5 +1,5 @@
 """Train one policy on both ascending and descending fixed-height stairs."""
-
+"""点足（pointleg）四足机器人同时训练上楼梯、下楼梯策略的强化学习环境配置文件"""
 from dataclasses import replace
 
 from mjlab.managers.metrics_manager import MetricsTermCfg
@@ -14,7 +14,7 @@ from ..mdp.stairs import StairsFootPlacement, StairsFourFootStandstill, StairsFr
 from .rl_cfg import elevation_ppo_runner_cfg
 from ..mdp.stairs import StairsRightFrontHipLimitPenalty, StairsRightFrontKneeFlexLimitPenalty
 
-
+#环境本体配置
 def stairs_env_cfg(play=False):
     cfg = make_paired_elevation_env_cfg("stairs", play=play)
     generator = cfg.scene.terrain.terrain_generator
@@ -33,6 +33,7 @@ def stairs_env_cfg(play=False):
         cfg.metrics["stairs_" + key] = MetricsTermCfg(
             func=stairs_task_metric, params={"key": key},
             reduce="last" if key in ("middle_loaded_feet", "covered_treads") else "mean")
+    #核心奖励项
     cfg.rewards.update({
         "stairs_progress": RewardTermCfg(func=StairsProgressReward, weight=1., params={}),
         "swing_lift_deficit": RewardTermCfg(func=StairsSwingLiftPenalty, weight=-2., params={}),
@@ -88,7 +89,7 @@ def stairs_env_cfg(play=False):
     })
     return cfg
 
-
+#训练器配置
 def stairs_ppo_runner_cfg():
     cfg = elevation_ppo_runner_cfg()
     cfg.experiment_name = "pointleg_stairs"

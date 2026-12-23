@@ -385,6 +385,68 @@ def _get_terrain_origins(
     return terrain.terrain_origins[terrain_levels, terrain_types]
 
 
+class TerrainLevelCaps:
+    """Track unlocked rows separately for each semantic terrain type."""
+
+    def __init__(self, env, initial_level, window_size):
+        generator = env.scene.terrain.cfg.terrain_generator
+        self.names = tuple(generator.sub_terrains)
+        self.maximum = generator.num_rows - 1
+        self.level_caps = torch.full((len(self.names),), initial_level, device=env.device, dtype=torch.long)
+        self.windows = [deque(maxlen=window_size) for _ in self.names]
+        env._terrain_level_caps = self
+
+    def state_dict(self):
+        return {
+            "names": self.names, "level_caps": self.level_caps.tolist(),
+            "windows": [list(window) for window in self.windows],
+        }
+
+    def load_state_dict(self, state):
+        if tuple(state["names"]) != self.names:
+            raise ValueError("Terrain types changed, cannot restore unlocked levels")
+        caps = self.level_caps.new_tensor(state["level_caps"])
+        if caps.shape != self.level_caps.shape or ((caps < 0) | (caps > self.maximum)).any():
+            raise ValueError("Saved terrain levels are outside the configured range")
+        self.level_caps.copy_(caps)
+        for window, saved in zip(self.windows, state["windows"], strict=True):
+            window.clear()
+            window.extend(saved)
+
+    def assign(self, terrain, ids):
+        kinds = terrain.terrain_types[ids]
+        levels = self.level_caps[kinds]
+        terrain.terrain_levels[ids] = levels
+        terrain.env_origins[ids] = _get_terrain_origins(terrain, levels, kinds)
+        return {f"{name}_cap": self.level_caps[i].float() for i, name in enumerate(self.names)}
+
+
+class CrawlHighestUnlocked:
+    """Keep the walking-distance promotion rule and remember the best row per type."""
+
+    def __init__(self, cfg, env):
+        self.caps = TerrainLevelCaps(env, env.scene.terrain.cfg.max_init_terrain_level or 0, 0)
+
+    def __call__(self, env, env_ids, **kwargs):
+        ids = slice(None) if env_ids is None else env_ids
+        terrain = env.scene.terrain
+        position = env.scene["robot"].data.root_link_pos_w[ids, :2]
+        distance = torch.linalg.vector_norm(position - terrain.env_origins[ids, :2], dim=1)
+        kinds = terrain.terrain_types[ids]
+        at_cap = terrain.terrain_levels[ids] == self.caps.level_caps[kinds]
+        crossed = distance > terrain.cfg.terrain_generator.size[0] / 2
+        promoted = kinds[at_cap & crossed & (env.episode_length_buf[ids] > 0)].unique()
+        self.caps.level_caps[promoted] = (self.caps.level_caps[promoted] + 1).clamp_max(self.caps.maximum)
+        metrics = self.caps.assign(terrain, ids)
+        levels = terrain.terrain_levels.float()
+        metrics.update(mean=levels.mean(), max=levels.max(), level_cap=self.caps.level_caps.max().float())
+        for i, name in enumerate(self.caps.names):
+            mask = terrain.terrain_types == i
+            if mask.any():
+                metrics[name] = levels[mask].mean()
+        return metrics
+
+
 class rough_terrain_levels:
     """Gate terrain difficulty using command-aligned episode progress."""
 
@@ -398,6 +460,7 @@ class rough_terrain_levels:
         self._minimum_command_speed: float = params.get("minimum_command_speed", 0.15)
         self._target_tile_fraction: float = params.get("target_tile_fraction", 0.45)
         self._require_obstacle_completion: bool = params.get("require_obstacle_completion", False)
+        self._gate_at_cap: bool = params.get("gate_at_cap", False)
         if self._window_size <= 0:
             raise ValueError("Terrain curriculum window size must be positive")
         if not 0.0 <= self._success_threshold <= 1.0:
@@ -413,6 +476,27 @@ class rough_terrain_levels:
             raise ValueError("Initial terrain level cap is outside the terrain rows")
         self._success_window: deque[bool] = deque(maxlen=self._window_size)
         self._last_success_rate = 0.0
+        self._caps = None
+        if params.get("highest_unlocked", False):
+            self._caps = TerrainLevelCaps(env, self._level_cap, self._window_size)
+        else:
+            env._rough_curriculum = self
+
+    def _assign_highest_unlocked(self, terrain, ids, eligible, success):
+        caps = self._caps
+        kinds = terrain.terrain_types[ids]
+        gate = eligible & (terrain.terrain_levels[ids] == caps.level_caps[kinds])
+        samples = torch.stack((kinds[gate], success[gate].long()), dim=1)
+        for kind, passed in samples.cpu().tolist():
+            caps.windows[kind].append(bool(passed))
+        total = sum(len(window) for window in caps.windows)
+        self._last_success_rate = sum(map(sum, caps.windows)) / max(total, 1)
+        for kind, window in enumerate(caps.windows):
+            if (len(window) == self._window_size and sum(window) / self._window_size >= self._success_threshold
+                    and caps.level_caps[kind] < caps.maximum):
+                caps.level_caps[kind] += 1
+                window.clear()
+        return caps.assign(terrain, ids)
 
     def __call__(
         self,
@@ -422,7 +506,7 @@ class rough_terrain_levels:
     ) -> dict[str, torch.Tensor]:
         del kwargs
         if env_ids is None or isinstance(env_ids, slice):
-            env_ids = torch.arange(env.num_envs, device=env.device)
+            env_ids = torch.arange(env.num_envs, device=env.device)[slice(None) if env_ids is None else env_ids]
 
         terrain = env.scene.terrain
         assert terrain is not None
@@ -475,40 +559,49 @@ class rough_terrain_levels:
             from ..terrains.mixed_obstacles import FENCE_NAMES, RING_TERRAIN
             obstacle = terrain_type_mask(env, (*FENCE_NAMES, RING_TERRAIN))[env_ids]
             complete = env._mixed_obstacles["complete"][env_ids]
-            failed |= obstacle & ~complete
+            failed |= obstacle & (~complete | reset_terminated[env_ids])
             # Obstacle completion already checks crossing distance and stable exit.
             success = torch.where(obstacle, eligible & ~failed & complete, success)
 
-        for value in success[eligible].detach().cpu().tolist():
-            self._success_window.append(bool(value))
-        if self._success_window:
-            self._last_success_rate = sum(self._success_window) / len(self._success_window)
-        if (
-            len(self._success_window) == self._window_size
-            and self._last_success_rate >= self._success_threshold
-            and self._level_cap < self._maximum_level
-        ):
-            self._level_cap += 1
-            self._success_window.clear()
+        if self._caps is not None:
+            caps = self._assign_highest_unlocked(terrain, env_ids, eligible, success)
+            level_cap = self._caps.level_caps.max().float()
+            window_episodes = sum(len(window) for window in self._caps.windows)
+        else:
+            current_levels = terrain.terrain_levels[env_ids]
+            gate = eligible & (current_levels == self._level_cap) if self._gate_at_cap else eligible
+            for value in success[gate].detach().cpu().tolist():
+                self._success_window.append(bool(value))
+            if self._success_window:
+                self._last_success_rate = sum(self._success_window) / len(self._success_window)
+            if (
+                len(self._success_window) == self._window_size
+                and self._last_success_rate >= self._success_threshold
+                and self._level_cap < self._maximum_level
+            ):
+                self._level_cap += 1
+                self._success_window.clear()
 
-        current_levels = terrain.terrain_levels[env_ids]
-        move_up = success
-        move_down = eligible & ~success & (failed | (progress_ratio < self._demote_progress_ratio))
-        next_levels = current_levels + move_up.long() - move_down.long()
-        terrain.terrain_levels[env_ids] = torch.clamp(next_levels, min=0, max=self._level_cap)
-        terrain.env_origins[env_ids] = _get_terrain_origins(
-            terrain, terrain.terrain_levels[env_ids], terrain.terrain_types[env_ids]
-        )
+            move_down = eligible & ~success & (failed | (progress_ratio < self._demote_progress_ratio))
+            next_levels = current_levels + success.long() - move_down.long()
+            terrain.terrain_levels[env_ids] = torch.clamp(next_levels, min=0, max=self._level_cap)
+            terrain.env_origins[env_ids] = _get_terrain_origins(
+                terrain, terrain.terrain_levels[env_ids], terrain.terrain_types[env_ids]
+            )
+            caps = {}
+            level_cap = torch.tensor(float(self._level_cap), device=env.device)
+            window_episodes = len(self._success_window)
 
         levels = terrain.terrain_levels.float()
         result: dict[str, torch.Tensor] = {
+            **caps,
             "mean": torch.mean(levels),
             "max": torch.max(levels),
-            "level_cap": torch.tensor(float(self._level_cap), device=env.device),
+            "level_cap": level_cap,
             "effective_progress": effective_progress[eligible].mean()
             if eligible.any() else torch.zeros((), device=env.device),
             "success_rate": torch.tensor(self._last_success_rate, device=env.device),
-            "window_episodes": torch.tensor(float(len(self._success_window)), device=env.device),
+            "window_episodes": torch.tensor(float(window_episodes), device=env.device),
             "failure_rate": failed[eligible].float().mean()
             if eligible.any() else torch.zeros((), device=env.device),
         }

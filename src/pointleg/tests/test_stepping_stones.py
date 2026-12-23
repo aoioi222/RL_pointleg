@@ -15,7 +15,7 @@ import torch
 
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
 from mjlab.terrains.terrain_generator import TerrainGenerator
-from pointleg.config.stepping_stones import configure_competition_six
+from pointleg.config.stepping_stones import configure_competition_six, make_stepping_stones_env_cfg
 from pointleg.run import main as pointleg_main
 from pointleg.mdp.stepping_stones import (
     EXIT_SETTLE_TIME_S,
@@ -72,18 +72,26 @@ class Robot:
         root[:, 2] = spawn_height
         root[:, 3] = 1.0
         self.data = SimpleNamespace(
+            data=SimpleNamespace(subtree_com=root[:, None, :3].clone()),
+            indexing=SimpleNamespace(root_body_id=0),
             default_root_state=root,
             root_link_pos_w=root[:, :3].clone(),
             root_link_quat_w=root[:, 3:7].clone(),
             root_link_lin_vel_b=torch.zeros(count, 3),
             root_link_lin_vel_w=torch.zeros(count, 3),
             root_link_ang_vel_w=torch.zeros(count, 3),
+            root_link_ang_vel_b=torch.zeros(count, 3),
             joint_pos=torch.zeros(count, len(LEG_JOINT_NAMES)),
+            joint_vel=torch.zeros(count, len(LEG_JOINT_NAMES)),
+            qfrc_actuator=torch.zeros(count, len(LEG_JOINT_NAMES)),
+            joint_pos_limits=torch.tensor([-2.65, 2.65]).expand(count, len(LEG_JOINT_NAMES), 2).clone(),
             default_joint_pos=torch.zeros(count, len(LEG_JOINT_NAMES)),
             encoder_bias=torch.zeros(count, len(LEG_JOINT_NAMES)),
             soft_joint_pos_limits=torch.tensor([-2.0, 2.0]).expand(count, len(LEG_JOINT_NAMES), 2),
             site_pos_w=torch.zeros(count, 4, 3),
-            body_link_pos_w=torch.zeros(count, 4, 3),
+            site_lin_vel_w=torch.zeros(count, 4, 3),
+            site_ang_vel_w=torch.zeros(count, 4, 3),
+            body_link_pos_w=torch.zeros(count, 8, 3),
             site_quat_w=torch.tensor([1.0, 0.0, 0.0, 0.0]).repeat(count, 4, 1),
             heading_w=torch.zeros(count),
             projected_gravity_b=torch.tensor([[0.0, 0.0, -1.0]]).repeat(count, 1),
@@ -97,7 +105,8 @@ class Robot:
         return [self.joint_names.index(name)], [name]
 
     def find_bodies(self, name):
-        return [[f"{leg}_knee_Link" for leg in LEG_NAMES].index(name)], [name]
+        bodies = [f"{leg}_knee_Link" for leg in LEG_NAMES] + [f"{leg}_hip_pitch_Link" for leg in LEG_NAMES]
+        return [bodies.index(name)], [name]
 
     def find_joints_by_actuator_names(self, patterns):
         return list(range(len(self.joint_names))), self.joint_names
@@ -154,9 +163,13 @@ def legacy_cfg():
     return cfg
 
 
-def fake_env(count=2):
-    cfg = legacy_cfg()
+def fake_env(count=2, *, cfg=None):
+    if cfg is None:
+        cfg = legacy_cfg()
     scene = Scene(robot=Robot(count, cfg.scene.entities["robot"].init_state.pos[2]))
+    robot = scene["robot"]
+    robot.data.default_joint_vel = torch.zeros_like(robot.data.default_joint_pos)
+    robot.write_joint_state_to_sim = lambda position, velocity, env_ids: None
     scene.env_origins = torch.zeros(count, 3)
     scene.terrain = SimpleNamespace(
         cfg=cfg.scene.terrain,
@@ -184,6 +197,7 @@ def fake_env(count=2):
     return SimpleNamespace(
         cfg=cfg,
         scene=scene,
+        sim=SimpleNamespace(forward=lambda: None),
         num_envs=count,
         device="cpu",
         step_dt=0.02,
@@ -235,6 +249,54 @@ def set_shin_load(env, leg, force, position=(0.40, 0.0, 0.20)):
 
 
 class SteppingStoneGeometryTests(unittest.TestCase):
+    def test_final_play_keeps_all_resets_on_the_six_stone_scene(self):
+        with (
+            patch("sys.argv", [
+                "pointleg", "play", "PointLeg-SteppingStones-v0", "--hardness_final", "True",
+                "--num-envs", "1", "--viewer", "native", "--checkpoint-file", "model.pt",
+            ]),
+            patch("mjlab.scripts.play.run_play") as play,
+        ):
+            pointleg_main()
+        task, args = play.call_args.args
+        cfg = play.call_args.kwargs["env_cfg"]
+        self.assertEqual(task, "PointLeg-SteppingStones-v0")
+        self.assertEqual((args.num_envs, args.viewer, args.checkpoint_file), (1, "native", "model.pt"))
+        self.assertFalse(cfg.events["reset_stepping_stones"].params["randomize_levels"])
+        self.assertEqual(cfg.curriculum, {})
+        generator = cfg.scene.terrain.terrain_generator
+        self.assertEqual((generator.num_rows, generator.num_cols), (1, 1))
+        self.assertEqual(generator.difficulty_range, (1.0, 1.0))
+        self.assertEqual(set(generator.sub_terrains), {"competition_stones"})
+        self.assertEqual(generator.sub_terrains["competition_stones"].count_and_gap(1.0), (6, 0.10))
+
+        env = fake_env(4, cfg=cfg)
+        for ids in (None, torch.tensor([0, 2]), None):
+            reset_stepping_stones(env, ids, **cfg.events["reset_stepping_stones"].params)
+            state = env._stepping_stones
+            self.assertEqual(state["active_count"].tolist(), [6] * 4)
+            torch.testing.assert_close(state["stone_half_size"], torch.full((4,), 0.10))
+            torch.testing.assert_close(torch.diff(state["stone_centers"][:, :6, 0]), torch.full((4, 5), 0.30))
+
+    def test_competition_flags_are_retired(self):
+        for command in ("train", "play"):
+            for flag in ("--competition-six", "--competition-six-curriculum"):
+                argv = ["pointleg", command, "PointLeg-SteppingStones-v0", flag]
+                with self.subTest(command=command, flag=flag), patch("sys.argv", argv):
+                    with self.assertRaisesRegex(SystemExit, "--hardness_final True"):
+                        pointleg_main()
+
+    def test_play_defaults_to_the_regular_stone_curriculum(self):
+        with (
+            patch("sys.argv", ["pointleg", "play", "PointLeg-SteppingStones-v0", "--num-envs", "1"]),
+            patch("mjlab.scripts.play.run_play") as play,
+        ):
+            pointleg_main()
+        self.assertFalse(play.call_args.args[1].hardness_final)
+        cfg = play.call_args.kwargs["env_cfg"]
+        self.assertTrue(cfg.events["reset_stepping_stones"].params["randomize_levels"])
+        self.assertEqual(cfg.scene.terrain.terrain_generator.num_rows, 3)
+
     def test_play_reset_randomizes_terrain_and_updates_origins(self):
         from pointleg.config.stepping_stones import make_stepping_stones_env_cfg
 
@@ -300,10 +362,10 @@ class SteppingStoneGeometryTests(unittest.TestCase):
             self.assertAlmostEqual(geom.pos[2] + geom.size[2], PLATFORM_HEIGHT)
         self.assertEqual(model.ngeom, 11)
 
-    def test_competition_six_training_preset_fixes_geometry_and_keeps_native_overrides(self):
+    def test_training_follows_each_unlocked_stone_count_even_after_failures(self):
         with (
             patch("sys.argv", [
-                "pointleg", "train", "PointLeg-SteppingStones-v0", "--competition-six",
+                "pointleg", "train", "PointLeg-SteppingStones-v0", "--hardness_final", "True",
                 "--env.scene.num-envs", "512", "--agent.max-iterations", "1501",
             ]),
             patch("mjlab.scripts.train.launch_training") as launch,
@@ -313,43 +375,48 @@ class SteppingStoneGeometryTests(unittest.TestCase):
         self.assertEqual(task, "PointLeg-SteppingStones-v0")
         self.assertEqual(train.env.scene.num_envs, 512)
         self.assertEqual(train.agent.max_iterations, 1501)
-        self.assertEqual(train.env.curriculum, {})
-        terrain_cfg = train.env.scene.terrain
-        self.assertEqual(terrain_cfg.max_init_terrain_level, 0)
-        generator = TerrainGenerator(terrain_cfg.terrain_generator)
-        spec = mujoco.MjSpec()
-        generator.compile(spec)
-        spec.compile()
-        self.assertEqual(generator.terrain_origins.shape, (1, 1, 3))
-        self.assertEqual(set(generator.cfg.sub_terrains), {"competition_stones"})
-
-        env = fake_env(4)
-        env.scene.terrain.cfg = terrain_cfg
+        env = fake_env(4, cfg=train.env)
+        term = train.env.curriculum["stepping_stone_levels"]
+        term.params["window_size"] = 4
+        course = SteppingStoneCurriculum(term, env)
+        self.assertEqual(course.stone_counts, (2, 4, 6))
         reset_stepping_stones(env, None)
         state = env._stepping_stones
-        torch.testing.assert_close(state["active_count"], torch.full((4,), 6))
+        self.assertEqual(state["active_count"].tolist(), [2] * 4)
+        env.episode_length_buf.fill_(1)
+        for level, count in ((1, 4), (2, 6)):
+            state["success"].fill_(True)
+            course(env, None)
+            self.assertEqual(course.level_cap, level)
+            reset_stepping_stones(env, None)
+            self.assertEqual(state["active_count"].tolist(), [count] * 4)
+            state["success"].fill_(False)
+            course(env, None)
+            reset_stepping_stones(env, None)
+            self.assertEqual(state["active_count"].tolist(), [count] * 4)
+        self.assertEqual(course.outcomes[6], [4, 0])
         torch.testing.assert_close(state["stone_half_size"], torch.full((4,), .10))
         torch.testing.assert_close(state["right_platform_start"], torch.full((4,), 2.7))
         torch.testing.assert_close(torch.diff(state["stone_centers"][:, :6, 0]), torch.full((4, 5), .30))
         mixed = load_env_cfg(task).scene.terrain.terrain_generator
         self.assertEqual((mixed.num_rows, len(mixed.sub_terrains)), (3, 1))
 
-    def test_competition_six_curriculum_changes_stone_count_with_fixed_spacing(self):
+    def test_default_training_keeps_the_original_curriculum_and_fixed_spacing(self):
         with (
             patch("sys.argv", [
-                "pointleg", "train", "PointLeg-SteppingStones-v0", "--competition-six-curriculum",
+                "pointleg", "train", "PointLeg-SteppingStones-v0",
                 "--env.scene.num-envs", "512",
             ]),
             patch("mjlab.scripts.train.launch_training") as launch,
         ):
             pointleg_main()
         _, train = launch.call_args.args
+        self.assertFalse(train.hardness_final)
         term = train.env.curriculum["stepping_stone_levels"]
         self.assertEqual(term.params["window_size"], 256)
         self.assertTrue(term.params["promote_at_current_cap"])
-        env = fake_env(3)
+        env = fake_env(3, cfg=train.env)
         terrain = env.scene.terrain
-        terrain.cfg = train.env.scene.terrain
         terrain.terrain_levels[:] = torch.arange(3)
         generator = TerrainGenerator(terrain.cfg.terrain_generator)
         spec = mujoco.MjSpec()
@@ -368,8 +435,22 @@ class SteppingStoneGeometryTests(unittest.TestCase):
             np.testing.assert_allclose(model.geom_size[matches], [[.10, .10, .10]])
         torch.testing.assert_close(state["right_platform_start"][-1], torch.tensor(2.7))
 
+    def test_outcomes_use_completed_levels_before_promotion(self):
+        env = fake_env(4, cfg=make_stepping_stones_env_cfg())
+        reset_stepping_stones(env, None)
+        course = SteppingStoneCurriculum(env.cfg.curriculum["stepping_stone_levels"], env)
+        course.level_cap = 2
+        env.scene.terrain.terrain_levels[:] = torch.tensor([0, 1, 2, 2])
+        env._stepping_stones["success"][:] = torch.tensor([True, False, True, False])
+        env.episode_length_buf[:] = torch.tensor([1, 1, 0, 1])
+        result = course(env, torch.arange(4))
+        self.assertEqual([result[f"episodes_{n}"] for n in (2, 4, 6)], [1, 1, 1])
+        self.assertEqual([result[f"wins_{n}"] for n in (2, 4, 6)], [1, 0, 0])
+        self.assertEqual(list(course.window), [False])
+        self.assertEqual(env.scene.terrain.terrain_levels.tolist(), [1, 0, 2, 1])
+
     def test_competition_six_gap_promotes_only_after_successes_at_current_cap(self):
-        env = fake_env(4)
+        env = fake_env(4, cfg=make_stepping_stones_env_cfg())
         configure_competition_six(env.cfg, gap_curriculum=True)
         reset_stepping_stones(env, None)
         term = env.cfg.curriculum["stepping_stone_levels"]
@@ -417,7 +498,7 @@ class SteppingStoneGeometryTests(unittest.TestCase):
             np.testing.assert_allclose(model.geom_size[match], [[.4, .4, .1]], atol=1.e-6)
 
         root = Path(__file__).resolve().parents[3]
-        course = ElementTree.parse(root / "sim2sim/terrain/scene_terrain.xml").find(".//body[@name='stepping_stones']")
+        course = ElementTree.parse(root / "sim2sim_all_work/terrain/scene_terrain.xml").find(".//body[@name='stepping_stones']")
         centers = sorted(
             tuple(map(float, geom.attrib["pos"].split())) for geom in course.findall("geom")
             if geom.attrib["name"].startswith("stone_")
@@ -617,7 +698,7 @@ class SteppingStoneLogicTests(unittest.TestCase):
         cfg = load_env_cfg("PointLeg-SteppingStones-v0")
         self.assertEqual(cfg.episode_length_s, 60.0)
         self.assertEqual(cfg.scene.terrain.terrain_generator.num_rows, 3)
-        self.assertEqual(cfg.commands["twist"].ranges.lin_vel_x, (0.3, 0.4))
+        self.assertEqual(cfg.commands["twist"].ranges.lin_vel_x, (0.35, 0.45))
         self.assertEqual(cfg.commands["twist"].ranges.lin_vel_y, (0.0, 0.0))
         self.assertEqual(cfg.commands["twist"].ranges.ang_vel_z, (0.0, 0.0))
         contact = next(sensor for sensor in cfg.scene.sensors if sensor.name == "stepping_foot_contact")
@@ -646,17 +727,22 @@ class SteppingStoneLogicTests(unittest.TestCase):
                 "stepping_gait_progress": 2.0,
                 "stepping_gait_complete": 4.0,
                 "stepping_gait_wrong_lift": -2.0,
+                "stepping_gait_early_hind_lift": -3.0,
+                "stepping_gait_left_rear_before_backswing": -100.0,
                 "stepping_gait_support": -8.0,
                 "stepping_gait_target": -3.0,
                 "stepping_gait_platform_edge": -5.0,
                 "stepping_gait_clearance": -1.5,
                 "stepping_gait_left_rear_gap": -8.0,
+                "stepping_gait_right_rear_gap": -8.0,
+                "stepping_gait_right_rear_exit_balance": -8.0,
                 "stepping_gait_delay": -2.0,
                 "stepping_gait_backward": -4.0,
                 "stepping_lateral_velocity": -3.0,
                 "stepping_hip_abduction_symmetry": 0.5,
                 "stepping_hip_abduction_target": -1.0,
                 "stepping_knee_min_angle": -2.0,
+                "stepping_joint_limit": -50.0,
                 "stepping_leg_clearance": -4.0,
                 "stepping_body_tilt": -2.0,
                 "stepping_flight": -2.0,
@@ -678,8 +764,8 @@ class SteppingStoneLogicTests(unittest.TestCase):
         env = fake_env(128)
         reset_stepping_stones(env, None)
         speed = env._stepping_stones["episode_speed"]
-        self.assertTrue(torch.all(speed >= 0.3))
-        self.assertTrue(torch.all(speed <= 0.4))
+        self.assertTrue(torch.all(speed >= 0.35))
+        self.assertTrue(torch.all(speed <= 0.45))
 
     def test_spawn_on_left_platform_and_fail_on_ground_from_first_substep(self):
         env = fake_env(1)
@@ -992,6 +1078,52 @@ class SteppingStoneLogicTests(unittest.TestCase):
         reset_stepping_stones(env, torch.tensor([1]))
         torch.testing.assert_close(stepping_metric(env, "peak_foot_clearance_m"), torch.tensor([.12, 0.0]))
 
+    def test_partial_reset_only_clears_selected_exit_holds(self):
+        env = fake_env(2, cfg=make_stepping_stones_env_cfg())
+        robot = env.scene["robot"]
+        robot.data.default_joint_vel = torch.zeros_like(robot.data.default_joint_pos)
+        robot.write_joint_state_to_sim = lambda position, velocity, env_ids: None
+        env.sim = SimpleNamespace(forward=lambda: None)
+        reset_stepping_stones(env, None)
+        state = env._stepping_stones
+        keys = ("exit_four_support_substeps", "exit_hold_locked", "exit_hold_offset_m",
+                "exit_stance_shape_cost_time", "exit_hold_tilt_deg", "exit_hold_front_x_gap_m",
+                "exit_hold_width_excess_m", "exit_lock_fr_lag_m", "exit_hold_front_aligned",
+                "exit_fl_reference_x", "exit_front_alignment_best", "exit_front_alignment_pulse",
+                "exit_lock_elapsed_steps",
+                "exit_floor_started", "exit_floor_landing_pulse", "exit_floor_visited",
+                  "same_row_landing_pulse", "fr_2_to_4", "gap_descent_cost_time", "swing_height_cost_time",
+                  "rl_5_to_exit_started", "rl_5_to_exit_landed", "rl_5_to_exit_drop_s",
+                  "swing_backtrack_cost_time", "peak_swing_backtrack_m", "landing_speed_cost_time",
+                  "exit_approach_best", "exit_approach_pulse", "dismount_best", "dismount_pulse",
+                  "exit_height_cost_time", "exit_motion_cost_time", "exit_brake_fraction",
+                  "exit_arrival_pulse", "exit_lock_speed_mps", "exit_lock_support", "exit_lock_x_m",
+                  "exit_rear_alignment_pulse", "exit_rr_alignment_event",
+                  "exit_rr_alignment_error_m", "exit_left_front_prelock_unloaded_s",
+                  "exit_fl_retreat_active", "exit_fl_retreat_cost_time", "exit_rr_overshoot_cost_time",
+                  "exit_fl_max_retreat_m", "exit_rr_max_overshoot_m",
+                  "exit_braking_started", "exit_command_mps", "exit_zero_reached",
+                  "exit_arrival_paid", "exit_stable_arrival_paid", "exit_support_grace_done",
+                  "exit_zero_support_substeps", "exit_hold_lateral_m",
+                  "exit_roll_cost_time", "exit_forward_pitch_rate_cost_time", "exit_three_support_reward_time",
+                  "exit_rear_load_sum", "exit_rear_load_samples",
+                  "exit_brake_start_speed_mps", "exit_zero_command_speed_mps",
+                  "exit_four_support_rate", "exit_rear_load_ratio", "exit_rear_load_valid",
+                  "exit_com_margin_m", "exit_com_margin_valid", "exit_two_or_fewer_support_s",
+                  "exit_peak_roll_deg", "exit_peak_forward_pitch_rate", "exit_fr_max_lateral_error_m")
+        for key in keys:
+            state[key].fill_(1)
+        for key in ("exit_rear_first_landing_x", "exit_fl_frontier_x"):
+            state[key].fill_(1)
+        reset_stepping_stones(env, torch.tensor([0]))
+        for key in ("exit_rear_first_landing_x", "exit_fl_frontier_x"):
+            self.assertTrue(torch.isneginf(state[key][0]).all())
+            self.assertTrue((state[key][1] == 1).all())
+        for key in keys:
+            with self.subTest(key=key):
+                self.assertFalse(state[key][0].any())
+                self.assertTrue(state[key][1].all())
+
     def test_partial_reset_only_clears_selected_contact_history(self):
         env = mounted_env(2)
         sensor = env.scene["stepping_foot_contact"].data
@@ -1183,7 +1315,7 @@ class SteppingStoneRewardTests(unittest.TestCase):
         robot = env.scene["robot"].data
         feet = torch.tensor([[0., 0., 0.], [0., 2., 0.], [1., 0., 0.], [1., 2., 0.]])
         robot.site_pos_w[:] = feet
-        robot.body_link_pos_w[:] = feet + torch.tensor([0., 0., .30])
+        robot.body_link_pos_w[:, :4] = feet + torch.tensor([0., 0., .30])
         robot.site_pos_w[1, 2] = torch.tensor([.04, 0., 0.])
         robot.body_link_pos_w[1, 2] = torch.tensor([.04, 0., .30])
         robot.site_pos_w[2, 2] = torch.tensor([.04, 0., .15])

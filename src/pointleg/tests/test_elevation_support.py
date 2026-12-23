@@ -194,7 +194,7 @@ class ElevationSupportTests(unittest.TestCase):
         torch.testing.assert_close(env._elevation["entry_x"][ids] - env._elevation["start_x"][ids], torch.ones(len(ids)))
         down = torch.where(env.scene.terrain.terrain_types == 1)[0]
         torch.testing.assert_close(env._elevation["top_height"][down], torch.full((len(down),), .72))
-        for task in ("PointLeg-HighStep-v0", "PointLeg-Rough-v0", "PointLeg-Jump-v0"):
+        for task in ("PointLeg-HighStep-v0", "PointLeg-Rough-v0"):
             other = load_env_cfg(task)
             for key in ("mean_leg_posture", "stance_overstay"):
                 self.assertNotIn(key, other.rewards)
